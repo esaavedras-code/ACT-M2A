@@ -10,8 +10,11 @@ export type CustomRecurrenceMode =
     | "month_relative_weekday"
     | "year_weekday";
 
+export type DailyRecurrenceMode = "all" | "weekdays";
+
 export interface RecurrenceConfig {
     mode?: CustomRecurrenceMode;
+    dailyMode?: DailyRecurrenceMode; // "all" (7 días) o "weekdays" (Lun-Vie)
     weekdays?: number[];       // 0 (Dom) .. 6 (Sáb)
     dayOfMonth?: number;       // 1..31 o -1 (último día del mes)
     ordinal?: number;          // 1, 2, 3, 4, o -1 (último)
@@ -192,6 +195,11 @@ export function calculateNextDueDate(
 
     if (recurrenceType === "daily") {
         next.setTime(next.getTime() + MS_PER_DAY);
+        if (recurrenceConfig?.dailyMode === "weekdays") {
+            while (next.getDay() === 0 || next.getDay() === 6) {
+                next.setTime(next.getTime() + MS_PER_DAY);
+            }
+        }
     } else if (recurrenceType === "weekly") {
         next.setTime(next.getTime() + 7 * MS_PER_DAY);
     } else if (recurrenceType === "monthly") {
@@ -318,7 +326,11 @@ export function formatRecurrenceLabel(r: {
 }): string | null {
     const type = r?.recurrence_type;
     if (!type || type === "none") return null;
-    if (type === "daily") return "Diario";
+    if (type === "daily") {
+        if (r.recurrence_config?.dailyMode === "weekdays") return "Diario (Lun - Vie)";
+        if (r.recurrence_config?.dailyMode === "all") return "Diario (7 días)";
+        return "Diario";
+    }
     if (type === "weekly") return "Semanal";
     if (type === "monthly") return "Mensual";
     if (type === "yearly") return "Anual";

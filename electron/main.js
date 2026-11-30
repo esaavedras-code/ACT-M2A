@@ -274,15 +274,20 @@ function createWindow() {
         }
     });
 
+    const openPendientes = process.argv.includes('--pendientes') || process.argv.includes('--view=pendientes');
+    const querySuffix = openPendientes ? '?pendientes=1' : '';
+
     if (isDev) {
-        log('Loading URL http://localhost:3000');
-        win.loadURL('http://localhost:3000').catch(err => {
+        const devUrl = `http://localhost:3000${querySuffix}`;
+        log(`Loading URL ${devUrl}`);
+        win.loadURL(devUrl).catch(err => {
             log(`Failed to load dev URL: ${err.message}`);
         });
         win.webContents.openDevTools();
     } else {
-        log('Loading app://./index.html');
-        win.loadURL('app://./index.html').catch(err => {
+        const appUrl = `app://./index.html${querySuffix}`;
+        log(`Loading ${appUrl}`);
+        win.loadURL(appUrl).catch(err => {
             log(`Failed to load app URL: ${err.message}`);
         });
     }

@@ -12,6 +12,32 @@ describe("taskUtils recurrence helpers", () => {
         expect(next?.toISOString()).toBe("2026-11-26T10:00:00.000Z");
     });
 
+    it("calculates next due date for daily recurrence on weekdays only (Mon-Fri)", () => {
+        // Viernes 2026-11-27 -> debe saltar sábado y domingo y caer el Lunes 2026-11-30
+        const friday = new Date(2026, 10, 27, 10, 0, 0);
+        const next = calculateNextDueDate(friday, "daily", 1, "days", null, { dailyMode: "weekdays" });
+        expect(next?.getFullYear()).toBe(2026);
+        expect(next?.getMonth()).toBe(10);
+        expect(next?.getDate()).toBe(30);
+        expect(next?.getDay()).toBe(1);
+
+        // Lunes 2026-11-30 -> Martes 2026-12-01
+        const nextTue = calculateNextDueDate(next, "daily", 1, "days", null, { dailyMode: "weekdays" });
+        expect(nextTue?.getMonth()).toBe(11);
+        expect(nextTue?.getDate()).toBe(1);
+        expect(nextTue?.getDay()).toBe(2);
+    });
+
+    it("calculates next due date for daily recurrence on all 7 days", () => {
+        // Viernes 2026-11-27 -> Sábado 2026-11-28
+        const friday = new Date(2026, 10, 27, 10, 0, 0);
+        const next = calculateNextDueDate(friday, "daily", 1, "days", null, { dailyMode: "all" });
+        expect(next?.getFullYear()).toBe(2026);
+        expect(next?.getMonth()).toBe(10);
+        expect(next?.getDate()).toBe(28);
+        expect(next?.getDay()).toBe(6);
+    });
+
     it("calculates next due date for weekly recurrence", () => {
         const next = calculateNextDueDate("2026-11-25T10:00:00.000Z", "weekly", 1, "weeks");
         expect(next?.toISOString()).toBe("2026-12-02T10:00:00.000Z");
@@ -133,6 +159,8 @@ describe("taskUtils recurrence helpers", () => {
     it("formats recurrence labels in Spanish", () => {
         expect(formatRecurrenceLabel({ recurrence_type: "none" })).toBeNull();
         expect(formatRecurrenceLabel({ recurrence_type: "daily" })).toBe("Diario");
+        expect(formatRecurrenceLabel({ recurrence_type: "daily", recurrence_config: { dailyMode: "weekdays" } })).toBe("Diario (Lun - Vie)");
+        expect(formatRecurrenceLabel({ recurrence_type: "daily", recurrence_config: { dailyMode: "all" } })).toBe("Diario (7 días)");
         expect(formatRecurrenceLabel({ recurrence_type: "custom", recurrence_interval: 5, recurrence_unit: "days" })).toBe("Cada 5 días");
         expect(formatRecurrenceLabel({ recurrence_type: "custom", recurrence_interval: 2, recurrence_unit: "weeks" })).toBe("Cada 2 semanas");
         expect(formatRecurrenceLabel({

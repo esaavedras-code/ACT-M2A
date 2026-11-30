@@ -31,7 +31,7 @@ export default function TaskCenterSidebar() {
 
         window.addEventListener("open-task-center", handleOpen);
 
-        // Detectar si la URL incluye el parámetro openTask o task para abrirlo automáticamente
+        // Detectar si la URL incluye el parámetro openTask, task o pendientes para abrirlo automáticamente
         if (typeof window !== "undefined") {
             const params = new URLSearchParams(window.location.search);
             const taskId = params.get("openTask") || params.get("task");
@@ -39,6 +39,14 @@ export default function TaskCenterSidebar() {
                 setIsOpen(true);
                 setEditingId(taskId);
                 setActiveTab("form");
+            } else if (
+                params.has("pendientes") ||
+                params.get("openPendientes") === "1" ||
+                params.get("view") === "pendientes"
+            ) {
+                setIsOpen(true);
+                setEditingId(null);
+                setActiveTab("dashboard");
             }
         }
 

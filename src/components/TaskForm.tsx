@@ -449,7 +449,12 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                 recurrence_interval: form.recurrence_type === "custom" ? Math.max(1, Number(form.recurrence_interval) || 1) : 1,
                 recurrence_unit: form.recurrence_type === "custom" ? form.recurrence_unit : "days",
                 recurrence_end_date: form.recurrence_type !== "none" && form.recurrence_end_date ? form.recurrence_end_date : null,
-                recurrence_config: form.recurrence_type === "custom" ? (form.recurrence_config || { mode: "interval" }) : null,
+                recurrence_config:
+                    form.recurrence_type === "custom"
+                        ? (form.recurrence_config || { mode: "interval" })
+                        : form.recurrence_type === "daily"
+                            ? { dailyMode: form.recurrence_config?.dailyMode === "weekdays" ? "weekdays" : "all" }
+                            : null,
                 tags: form.tags,
                 created_by: userName,
                 user_email: userEmail || null,
@@ -831,6 +836,66 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                 >
                     {RECURRENCE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
+
+                {form.recurrence_type === "daily" && (() => {
+                    const dailyMode = form.recurrence_config?.dailyMode === "weekdays" ? "weekdays" : "all";
+                    const dailyCfg: RecurrenceConfig = { ...form.recurrence_config, dailyMode };
+                    const previewBase = form.due_date ? new Date(form.due_date + "T12:00:00") : new Date();
+                    const previewDates = previewNextDueDates(
+                        previewBase,
+                        "daily",
+                        1,
+                        "days",
+                        form.recurrence_end_date,
+                        dailyCfg,
+                        3
+                    );
+                    return (
+                        <div className="mt-2 p-3 rounded-xl border-2 border-blue-100 dark:border-blue-900/40 bg-blue-50/50 dark:bg-blue-950/20 space-y-2.5">
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                Frecuencia diaria:
+                            </label>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setField("recurrence_config", { ...form.recurrence_config, dailyMode: "weekdays" })}
+                                    className={`px-3 py-2 rounded-lg border-2 text-left text-xs font-semibold transition-all ${
+                                        dailyMode === "weekdays"
+                                            ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                                            : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-400"
+                                    }`}
+                                >
+                                    <div>Solo días de trabajo</div>
+                                    <div className={`text-[10px] font-normal ${dailyMode === "weekdays" ? "text-blue-100" : "text-slate-500 dark:text-slate-400"}`}>
+                                        Lunes a Viernes
+                                    </div>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setField("recurrence_config", { ...form.recurrence_config, dailyMode: "all" })}
+                                    className={`px-3 py-2 rounded-lg border-2 text-left text-xs font-semibold transition-all ${
+                                        dailyMode === "all"
+                                            ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                                            : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-400"
+                                    }`}
+                                >
+                                    <div>Todos los días</div>
+                                    <div className={`text-[10px] font-normal ${dailyMode === "all" ? "text-blue-100" : "text-slate-500 dark:text-slate-400"}`}>
+                                        Los 7 días de la semana
+                                    </div>
+                                </button>
+                            </div>
+                            {previewDates.length > 0 && (
+                                <p className="text-[11px] text-slate-600 dark:text-slate-300 pt-1 border-t border-blue-200/70 dark:border-blue-800/50">
+                                    <span className="font-semibold">Próximas fechas: </span>
+                                    {previewDates
+                                        .map(d => d.toLocaleDateString("es-PR", { weekday: "short", day: "numeric", month: "short", year: "numeric" }))
+                                        .join("  •  ")}
+                                </p>
+                            )}
+                        </div>
+                    );
+                })()}
 
                 {form.recurrence_type === "custom" && (() => {
                     const cfg = form.recurrence_config || { mode: "interval" };
