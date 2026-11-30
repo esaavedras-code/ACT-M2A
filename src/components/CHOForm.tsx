@@ -34,6 +34,7 @@ const calculateChoBreakdown = (items: any[], project: any) => {
 const CHOForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDirty?: () => void, onSaved?: () => void }>(function CHOForm({ projectId, numAct, onDirty, onSaved }, ref) {
     const [chos, setChos] = useState<any[]>([]);
     const [contractItems, setContractItems] = useState<any[]>([]);
+    const [paymentCerts, setPaymentCerts] = useState<any[]>([]);
     const [projectData, setProjectData] = useState<any>(null);
     const [loading, setLoading] = useState(false);
     const [expandedCHO, setExpandedCHO] = useState<string | null>(null);
@@ -57,12 +58,14 @@ const CHOForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDir
             fetchProjectData();
             fetchContractItems();
             fetchCHOs();
+            fetchPaymentCerts();
 
             // Sincronización en tiempo real
             const channel = supabase
                 .channel(`chos-form-${projectId}`)
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'chos', filter: `project_id=eq.${projectId}` }, () => fetchCHOs())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'contract_items', filter: `project_id=eq.${projectId}` }, () => fetchContractItems())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_certifications', filter: `project_id=eq.${projectId}` }, () => fetchPaymentCerts())
                 .subscribe();
 
             return () => {
@@ -79,6 +82,15 @@ const CHOForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDir
     const fetchContractItems = async () => {
         const { data } = await supabase.from("contract_items").select("*").eq("project_id", projectId);
         if (data) setContractItems(sortItemsNaturally(data));
+    };
+
+    const fetchPaymentCerts = async () => {
+        const { data } = await supabase
+            .from("payment_certifications")
+            .select("cert_num, items, excluded")
+            .eq("project_id", projectId)
+            .order("cert_num", { ascending: true });
+        if (data) setPaymentCerts(data);
     };
 
     const fetchCHOs = async () => {
@@ -401,6 +413,104 @@ const CHOForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDir
         setExpandedCHO(expandedCHO === id ? null : id);
     };
 
+    const getChoItemsTotal = (itemsList: any[]) =>
+        (itemsList || []).reduce((s: number, it: any) => roundedAmt(s + roundedAmt((parseFloat(it.quantity) || 0) * (parseFloat(it.unit_price) || 0), 2), 2), 0);
+
+    const calculateProjectBaseForImpact = () => {
+        const originalCost = projectData?.cost_original || contractItems.reduce(
+            (acc, item) => roundedAmt(acc + roundedAmt((parseFloat(item.quantity) || 0) * (parseFloat(item.unit_price) || 0), 2), 2),
+            0
+        ) || 0;
+
+        const allReferenceItems: any[] = [...contractItems];
+        chos.filter(c => c.doc_status === "Aprobado").forEach(choItem => {
+            if (Array.isArray(choItem.items)) {
+                choItem.items.forEach((it: any) => {
+                    if (!allReferenceItems.find(r => r.item_num === it.item_num)) {
+                        allReferenceItems.push(it);
+                    }
+                });
+            }
+        });
+
+        const normalizeNumLocal = (n: any) => n?.toString().replace(/^0+/, '').trim().toUpperCase();
+        let certified = 0;
+        paymentCerts.forEach((cert: any) => {
+            if (cert.excluded) return;
+            const certItems = Array.isArray(cert.items) ? cert.items : (cert.items?.list || []);
+            certItems.forEach((item: any) => {
+                const itemNum = item.item_num;
+                if (!itemNum) return;
+                const qty = parseFloat(item.quantity) || 0;
+                const baseItem = allReferenceItems.find((r: any) => normalizeNumLocal(r.item_num) === normalizeNumLocal(itemNum));
+                const up = baseItem ? (parseFloat(baseItem.unit_price) || 0) : (parseFloat(item.unit_price) || 0);
+                certified = roundedAmt(certified + roundedAmt(qty * up, 2), 2);
+            });
+        });
+
+        const startDate = projectData?.date_project_start ? new Date(projectData.date_project_start + "T00:00:00") : null;
+        const origEndDate = projectData?.date_orig_completion ? new Date(projectData.date_orig_completion + "T00:00:00") : null;
+        let totalDays = 0;
+        if (startDate && origEndDate && !isNaN(startDate.getTime()) && !isNaN(origEndDate.getTime())) {
+            totalDays = Math.round((origEndDate.getTime() - startDate.getTime()) / (1000 * 3600 * 24)) + 1;
+        }
+
+        let timeEndDate = new Date();
+        timeEndDate.setHours(0, 0, 0, 0);
+        if (projectData?.date_substantial_completion) {
+            timeEndDate = new Date(projectData.date_substantial_completion + "T00:00:00");
+        } else if (projectData?.date_real_completion) {
+            timeEndDate = new Date(projectData.date_real_completion + "T00:00:00");
+        }
+
+        let usedDays = 0;
+        if (startDate && !isNaN(startDate.getTime()) && !isNaN(timeEndDate.getTime())) {
+            usedDays = Math.round((timeEndDate.getTime() - startDate.getTime()) / (1000 * 3600 * 24)) + 1;
+        }
+        if (usedDays < 0) usedDays = 0;
+
+        return { originalCost, certified, totalDays, usedDays };
+    };
+
+    const projectImpactBase = calculateProjectBaseForImpact();
+
+    const calculateChoImpact = (cho: any, idx: number) => {
+        const { originalCost, certified, totalDays, usedDays } = projectImpactBase;
+
+        const approvedCostWithoutThis = chos.reduce((sum, c, cIdx) => {
+            if (cIdx === idx || c.doc_status !== "Aprobado") return sum;
+            return roundedAmt(sum + getChoItemsTotal(c.items), 2);
+        }, 0);
+
+        const approvedDaysWithoutThis = chos.reduce((sum, c, cIdx) => {
+            if (cIdx === idx || c.doc_status !== "Aprobado") return sum;
+            return sum + (parseFloat(c.time_extension_days as any) || 0);
+        }, 0);
+
+        const thisCost = getChoItemsTotal(cho.items);
+        const costBefore = roundedAmt(originalCost + approvedCostWithoutThis, 2);
+        const costAfter = roundedAmt(costBefore + thisCost, 2);
+        const pctExecBefore = costBefore > 0 ? roundedAmt((certified / costBefore) * 100, 2) : 0;
+        const pctExecAfter = costAfter > 0 ? roundedAmt((certified / costAfter) * 100, 2) : 0;
+        const diffExec = roundedAmt(pctExecAfter - pctExecBefore, 2);
+
+        const thisDays = parseFloat(cho.time_extension_days as any) || 0;
+        const daysBefore = totalDays + approvedDaysWithoutThis;
+        const daysAfter = daysBefore + thisDays;
+        const pctTimeBefore = daysBefore > 0 ? roundedAmt((usedDays / daysBefore) * 100, 2) : 0;
+        const pctTimeAfter = daysAfter > 0 ? roundedAmt((usedDays / daysAfter) * 100, 2) : 0;
+        const diffTime = roundedAmt(pctTimeAfter - pctTimeBefore, 2);
+
+        return {
+            pctExecBefore,
+            pctExecAfter,
+            diffExec,
+            pctTimeBefore,
+            pctTimeAfter,
+            diffTime
+        };
+    };
+
     if (!mounted) return null;
 
     return (
@@ -494,8 +604,8 @@ const CHOForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDir
                 {chos.map((cho, idx) => (
                     <div key={cho.id || idx} className="card border-none shadow-sm overflow-hidden bg-white dark:bg-slate-900 p-0">
                         <div className="p-4 flex flex-col gap-4 bg-slate-50/50 dark:bg-slate-800/20">
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-4">
+                            <div className="flex items-center justify-between gap-4 flex-wrap">
+                                <div className="flex items-center gap-4 flex-wrap">
                                     <div className="flex flex-col gap-1">
                                         <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">CHO / Enmienda</label>
                                         <div className="text-2xl font-black text-primary flex items-baseline gap-1">
@@ -547,6 +657,34 @@ const CHOForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDir
                                             })()}
                                         </div>
                                     </div>
+                                    {(() => {
+                                        const { pctExecBefore, pctExecAfter, diffExec, pctTimeBefore, pctTimeAfter, diffTime } = calculateChoImpact(cho, idx);
+                                        const fmtDiff = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
+                                        const execColor = diffExec > 0 ? 'text-emerald-600' : diffExec < 0 ? 'text-amber-600' : 'text-slate-500';
+                                        const timeColor = diffTime > 0 ? 'text-rose-600' : diffTime < 0 ? 'text-blue-600' : 'text-slate-500';
+                                        return (
+                                            <>
+                                                <div className="flex flex-col gap-1" title="Cambio en el % de obra ejecutada del proyecto al incluir este CHO">
+                                                    <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Cambio % Ejecutado</label>
+                                                    <div className="input-field text-xs font-black bg-white dark:bg-slate-900 flex flex-col justify-center px-3 h-auto min-h-[30px] border-slate-200 dark:border-slate-700 min-w-[145px] py-1">
+                                                        <div className={`text-sm font-black ${execColor}`}>{fmtDiff(diffExec)}</div>
+                                                        <div className="text-[11px] font-bold text-slate-500 mt-0.5">
+                                                            {pctExecBefore.toFixed(2)}% → {pctExecAfter.toFixed(2)}%
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="flex flex-col gap-1" title="Cambio en el % de tiempo transcurrido del proyecto al incluir este CHO">
+                                                    <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Cambio % Tiempo</label>
+                                                    <div className="input-field text-xs font-black bg-white dark:bg-slate-900 flex flex-col justify-center px-3 h-auto min-h-[30px] border-slate-200 dark:border-slate-700 min-w-[145px] py-1">
+                                                        <div className={`text-sm font-black ${timeColor}`}>{fmtDiff(diffTime)}</div>
+                                                        <div className="text-[11px] font-bold text-slate-500 mt-0.5">
+                                                            {pctTimeBefore.toFixed(2)}% → {pctTimeAfter.toFixed(2)}%
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </>
+                                        );
+                                    })()}
 
                                 </div>
                                 <div className="flex items-center gap-3">
