@@ -659,24 +659,31 @@ const CHOForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDir
                                     </div>
                                     {(() => {
                                         const { pctExecBefore, pctExecAfter, diffExec, pctTimeBefore, pctTimeAfter, diffTime } = calculateChoImpact(cho, idx);
+                                        // Invertir signo para lectura intuitiva:
+                                        // % Ejecutado: negativo = CHO añade más trabajo (reduce % aparente) → invertido = positivo (CHO aporta monto)
+                                        // % Tiempo: negativo = CHO da días (reduce % de tiempo) → invertido = positivo (ganaste tiempo)
+                                        const dispExec = -diffExec;
+                                        const dispTime = -diffTime;
                                         const fmtDiff = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`;
-                                        const execColor = diffExec > 0 ? 'text-emerald-600' : diffExec < 0 ? 'text-amber-600' : 'text-slate-500';
-                                        const timeColor = diffTime > 0 ? 'text-rose-600' : diffTime < 0 ? 'text-blue-600' : 'text-slate-500';
+                                        // Ejecutado: amarillo/negativo si el CHO reduce avance, verde si lo mejora (caso raro: CHO negativo)
+                                        const execColor = dispExec < 0 ? 'text-emerald-600' : dispExec > 0 ? 'text-amber-600' : 'text-slate-500';
+                                        // Tiempo: verde si el CHO da días (ganaste tiempo), rojo si lo reduce
+                                        const timeColor = dispTime > 0 ? 'text-emerald-600' : dispTime < 0 ? 'text-rose-600' : 'text-slate-500';
                                         return (
                                             <>
-                                                <div className="flex flex-col gap-1" title="Cambio en el % de obra ejecutada del proyecto al incluir este CHO">
+                                                <div className="flex flex-col gap-1" title="Impacto de este CHO en el % de obra ejecutada. Negativo = el CHO agrega más trabajo al contrato, reduciendo el % aparente de avance.">
                                                     <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Cambio % Ejecutado</label>
                                                     <div className="input-field text-xs font-black bg-white dark:bg-slate-900 flex flex-col justify-center px-3 h-auto min-h-[30px] border-slate-200 dark:border-slate-700 min-w-[145px] py-1">
-                                                        <div className={`text-sm font-black ${execColor}`}>{fmtDiff(diffExec)}</div>
+                                                        <div className={`text-sm font-black ${execColor}`}>{fmtDiff(dispExec)}</div>
                                                         <div className="text-[11px] font-bold text-slate-500 mt-0.5">
                                                             {pctExecBefore.toFixed(2)}% → {pctExecAfter.toFixed(2)}%
                                                         </div>
                                                     </div>
                                                 </div>
-                                                <div className="flex flex-col gap-1" title="Cambio en el % de tiempo transcurrido del proyecto al incluir este CHO">
+                                                <div className="flex flex-col gap-1" title="Impacto de este CHO en el % de tiempo transcurrido. Positivo = el CHO otorga días de extensión (ganaste tiempo).">
                                                     <label className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Cambio % Tiempo</label>
                                                     <div className="input-field text-xs font-black bg-white dark:bg-slate-900 flex flex-col justify-center px-3 h-auto min-h-[30px] border-slate-200 dark:border-slate-700 min-w-[145px] py-1">
-                                                        <div className={`text-sm font-black ${timeColor}`}>{fmtDiff(diffTime)}</div>
+                                                        <div className={`text-sm font-black ${timeColor}`}>{fmtDiff(dispTime)}</div>
                                                         <div className="text-[11px] font-bold text-slate-500 mt-0.5">
                                                             {pctTimeBefore.toFixed(2)}% → {pctTimeAfter.toFixed(2)}%
                                                         </div>
