@@ -17,12 +17,19 @@ import {
     createNextRecurrenceIfNeeded,
     previewNextDueDates,
     formatRecurrenceLabel,
+    isCustomProjectId,
+    makeCustomProjectId,
+    getCustomProjectName,
+    formatReminderProjectLabel,
+    mergeUniqueLabels,
+    mergeReminderTypes,
+    getCustomReminderOptions,
+    saveCustomReminderOption,
 } from "@/lib/taskUtils";
 import {
     Save, X, Plus, Trash2, Link2, Paperclip, Upload, Loader2, ChevronDown, Check, Repeat
 } from "lucide-react";
 
-const TASK_TYPES = ["Email", "Llamada", "Por contestar", "Reunión", "Seguimiento", "Documento", "Facturación", "Permiso", "RFI", "Submittal", "Otro"];
 const TASK_STATUSES = ["Pendiente", "En Proceso", "Esperando Respuesta", "Completado", "Cancelado"];
 const SUBPROJECT_OPTIONS = ["Diseño", "Construcción", "Facturación", "Utilities", "Permisos", "Semáforos", "Administrativo", "Legal", "Otro"];
 const COMMON_TAGS = ["Cliente", "Facturación", "Utilidades", "Diseño", "Permisos", "Construcción", "Inspector", "Municipio", "ACT", "FHWA", "Subcontratista", "Contrato", "Reclamación"];
@@ -91,6 +98,12 @@ export function parseAssignee(assigneeStr: string): { name: string; email: strin
 export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
     const [form, setForm] = useState<FormData>(emptyForm);
     const [projects, setProjects] = useState<Project[]>([]);
+    const [customProjects, setCustomProjects] = useState<string[]>([]);
+    const [customTypes, setCustomTypes] = useState<string[]>([]);
+    const [showNewProjectInput, setShowNewProjectInput] = useState(false);
+    const [newProjectName, setNewProjectName] = useState("");
+    const [showNewTypeInput, setShowNewTypeInput] = useState(false);
+    const [newTypeName, setNewTypeName] = useState("");
     const [projectUsers, setProjectUsers] = useState<{ name: string; email: string }[]>([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -108,10 +121,11 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
         setForm(prev => {
             const exists = prev.project_ids.includes(pId);
             const updated = exists ? prev.project_ids.filter(id => id !== pId) : [...prev.project_ids, pId];
+            const firstReal = updated.find(id => !isCustomProjectId(id)) || "";
             return {
                 ...prev,
                 project_ids: updated,
-                project_id: updated[0] || "",
+                project_id: firstReal,
             };
         });
     };
@@ -124,20 +138,47 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
         }));
     };
 
-    // Cargar proyectos
+    const getCurrentUserIdentity = async (): Promise<{ userName: string; userEmail: string }> => {
+        const registrationStr = getLocalStorageItem("pact_registration");
+        let userName = "Usuario";
+        let userEmail = "";
+        try {
+            const parsed = JSON.parse(registrationStr || "{}");
+            userName = parsed.name || "Usuario";
+            userEmail = parsed.email || "";
+        } catch {}
+
+        if (!userEmail) {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (session?.user?.email) {
+                userEmail = session.user.email;
+                if (userName === "Usuario" && session.user.user_metadata?.name) {
+                    userName = session.user.user_metadata.name;
+                }
+            }
+        }
+        return { userName, userEmail };
+    };
+
+    // Cargar proyectos oficiales y opciones personalizadas (proyectos rápidos y tipos)
     useEffect(() => {
-        const fetchProjects = async () => {
-            const { data } = await supabase.from("projects").select("id, name, num_act").order("name");
-            if (data) setProjects(data);
+        const fetchProjectsAndOptions = async () => {
+            const [projRes, opts] = await Promise.all([
+                supabase.from("projects").select("id, name, num_act").order("name"),
+                getCustomReminderOptions(),
+            ]);
+            if (projRes.data) setProjects(projRes.data);
+            setCustomProjects(opts.customProjects);
+            setCustomTypes(opts.customTypes);
         };
-        fetchProjects();
+        fetchProjectsAndOptions();
     }, []);
 
     // Cargar usuarios con acceso al proyecto seleccionado o todos los usuarios registrados
     useEffect(() => {
         const fetchUsers = async () => {
             try {
-                if (form.project_id) {
+                if (form.project_id && !isCustomProjectId(form.project_id)) {
                     const { data: memData } = await supabase
                         .from("memberships")
                         .select("user_id, public.users(name, email)")
@@ -205,10 +246,12 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                 const loadedProjectIds: string[] = Array.isArray(r.project_ids) && r.project_ids.length > 0
                     ? r.project_ids
                     : (r.project_id ? [r.project_id] : []);
+                const loadedPrimaryProjectId = loadedProjectIds.find(id => !isCustomProjectId(id))
+                    || (r.project_id && !isCustomProjectId(r.project_id) ? r.project_id : "");
                 setForm({
                     title: r.title || "",
                     description: r.description || "",
-                    project_id: loadedProjectIds[0] || r.project_id || "",
+                    project_id: loadedPrimaryProjectId,
                     project_ids: loadedProjectIds,
                     subproject: r.subproject || "",
                     urgency: r.urgency || 2,
@@ -252,6 +295,53 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
     }, [reminderId]);
 
     const setField = (field: keyof FormData, value: any) => setForm(prev => ({ ...prev, [field]: value }));
+
+    const handleAddCustomProject = async (rawName?: string) => {
+        const clean = (rawName ?? newProjectName).trim().replace(/\s+/g, " ");
+        if (!clean) return;
+
+        // Reutilizar coincidencia exacta si ya existe en proyectos rápidos
+        const existingCustom = customProjects.find(p => p.toLowerCase() === clean.toLowerCase());
+        const finalName = existingCustom || clean;
+        if (!existingCustom) {
+            const { userName, userEmail } = await getCurrentUserIdentity();
+            await saveCustomReminderOption("project", finalName, userEmail, userName);
+            setCustomProjects(prev => mergeUniqueLabels(prev, [finalName]).sort((a, b) => a.localeCompare(b)));
+        }
+
+        const customId = makeCustomProjectId(finalName);
+        setForm(prev => {
+            const already = prev.project_ids.some(id => id.toLowerCase() === customId.toLowerCase());
+            if (already) return prev;
+            const updated = [...prev.project_ids, customId];
+            return {
+                ...prev,
+                project_ids: updated,
+                project_id: updated.find(id => !isCustomProjectId(id)) || "",
+            };
+        });
+        setNewProjectName("");
+        setShowNewProjectInput(false);
+    };
+
+    const handleAddCustomType = async (rawName?: string) => {
+        const clean = (rawName ?? newTypeName).trim().replace(/\s+/g, " ");
+        if (!clean) return;
+
+        const allKnown = mergeReminderTypes(customTypes);
+        const existingType = allKnown.find(t => t.toLowerCase() === clean.toLowerCase());
+        const finalType = existingType || clean;
+
+        if (!existingType) {
+            const { userName, userEmail } = await getCurrentUserIdentity();
+            await saveCustomReminderOption("type", finalType, userEmail, userName);
+            setCustomTypes(prev => mergeUniqueLabels(prev, [finalType]));
+        }
+
+        setField("type", finalType);
+        setNewTypeName("");
+        setShowNewTypeInput(false);
+    };
 
     const addTag = (tag: string) => {
         const t = tag.trim();
@@ -312,7 +402,7 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                 }
             }
 
-            if (projectId && userId) {
+            if (projectId && !isCustomProjectId(projectId) && userId) {
                 const { data: existingMem } = await supabase
                     .from("memberships")
                     .select("id")
@@ -397,23 +487,35 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
 
         setSaving(true);
         try {
-            const registrationStr = getLocalStorageItem("pact_registration");
-            let userName = "Usuario";
-            let userEmail = "";
-            try { 
-                const parsed = JSON.parse(registrationStr || "{}");
-                userName = parsed.name || "Usuario";
-                userEmail = parsed.email || "";
-            } catch {}
+            const { userName, userEmail } = await getCurrentUserIdentity();
 
-            if (!userEmail) {
-                const { data: { session } } = await supabase.auth.getSession();
-                if (session?.user?.email) {
-                    userEmail = session.user.email;
-                    if (userName === "Usuario" && session.user.user_metadata?.name) {
-                        userName = session.user.user_metadata.name;
+            // Auto-agregar proyecto rápido o tipo nuevo si se dejó texto pendiente
+            let finalProjectIds = [...form.project_ids];
+            if (newProjectName.trim()) {
+                const existingCustom = customProjects.find(p => p.toLowerCase() === newProjectName.trim().replace(/\s+/g, " ").toLowerCase());
+                const savedProject = existingCustom || await saveCustomReminderOption("project", newProjectName, userEmail, userName);
+                if (savedProject) {
+                    const customId = makeCustomProjectId(savedProject);
+                    if (!finalProjectIds.some(id => id.toLowerCase() === customId.toLowerCase())) {
+                        finalProjectIds.push(customId);
                     }
+                    setCustomProjects(prev => mergeUniqueLabels(prev, [savedProject]).sort((a, b) => a.localeCompare(b)));
                 }
+                setNewProjectName("");
+                setShowNewProjectInput(false);
+            }
+
+            let finalType = form.type;
+            if (newTypeName.trim()) {
+                const allKnown = mergeReminderTypes(customTypes);
+                const existingType = allKnown.find(t => t.toLowerCase() === newTypeName.trim().replace(/\s+/g, " ").toLowerCase());
+                const savedType = existingType || await saveCustomReminderOption("type", newTypeName, userEmail, userName);
+                if (savedType) {
+                    finalType = savedType;
+                    setCustomTypes(prev => mergeUniqueLabels(prev, [savedType]));
+                }
+                setNewTypeName("");
+                setShowNewTypeInput(false);
             }
 
             // Calcular due_date
@@ -433,15 +535,18 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                 reminder_date = new Date(form.reminder_custom_date + "T08:00:00").toISOString();
             }
 
-            const primaryProjectId = form.project_ids.length > 0 ? form.project_ids[0] : (form.project_id || null);
+            const realProjectIds = finalProjectIds.filter(id => !isCustomProjectId(id));
+            const primaryProjectId = realProjectIds.length > 0
+                ? realProjectIds[0]
+                : (form.project_id && !isCustomProjectId(form.project_id) ? form.project_id : null);
             const payload: any = {
                 title: form.title.trim(),
                 description: form.description.trim(),
                 project_id: primaryProjectId,
-                project_ids: form.project_ids,
+                project_ids: finalProjectIds,
                 subproject: form.subproject || null,
                 urgency: form.urgency,
-                type: form.type,
+                type: finalType,
                 status: form.status,
                 due_date,
                 reminder_date,
@@ -496,7 +601,7 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                     // Guardar credenciales de responsables no registrados en la tabla users / memberships para uso futuro
                     for (const aStr of finalAssignees) {
                         const parsed = parseAssignee(aStr);
-                        await ensureUserCredentials(parsed.name, parsed.email, form.project_id);
+                        await ensureUserCredentials(parsed.name, parsed.email, primaryProjectId || undefined);
                     }
 
                     const assigneesPayload = finalAssignees.map(aStr => ({
@@ -637,6 +742,14 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
         }
     };
 
+    const availableCustomProjects = mergeUniqueLabels(
+        customProjects,
+        form.project_ids.filter(isCustomProjectId).map(getCustomProjectName)
+    ).sort((a, b) => a.localeCompare(b));
+    const typeOptions = mergeReminderTypes(
+        form.type ? mergeUniqueLabels(customTypes, [form.type]) : customTypes
+    );
+
     const urgencyColor = form.urgency === 1 ? "bg-red-500" : form.urgency === 2 ? "bg-amber-400" : "bg-sky-500";
 
     if (loading) return <div className="flex justify-center p-12"><Loader2 className="animate-spin text-blue-500" size={32} /></div>;
@@ -671,29 +784,78 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="relative">
                     <label className="block text-xs font-bold uppercase tracking-widest text-slate-500 mb-1">Proyecto (1 o más)</label>
-                    <button
-                        type="button"
-                        onClick={() => setIsProjectDropdownOpen(!isProjectDropdownOpen)}
-                        className="w-full text-left px-3 py-2.5 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:border-blue-500 outline-none text-sm flex items-center justify-between transition-colors"
-                    >
-                        <span className="truncate">
-                            {form.project_ids.length === 0
-                                ? "General / No asociado"
-                                : form.project_ids.length === 1
-                                    ? (() => {
-                                        const p = projects.find(proj => proj.id === form.project_ids[0]);
-                                        return p ? `${p.num_act} – ${p.name}` : "1 Proyecto seleccionado";
-                                    })()
-                                    : `${form.project_ids.length} Proyectos (${projects.filter(p => form.project_ids.includes(p.id)).map(p => p.num_act).join(", ")})`
-                            }
-                        </span>
-                        <ChevronDown className={`w-4 h-4 text-slate-400 ml-2 flex-shrink-0 transition-transform ${isProjectDropdownOpen ? "rotate-180" : ""}`} />
-                    </button>
+                    <div className="flex gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setIsProjectDropdownOpen(!isProjectDropdownOpen)}
+                            className="flex-1 min-w-0 text-left px-3 py-2.5 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:border-blue-500 outline-none text-sm flex items-center justify-between transition-colors"
+                        >
+                            <span className="truncate">
+                                {form.project_ids.length === 0
+                                    ? "General / No asociado"
+                                    : form.project_ids.length === 1
+                                        ? (formatReminderProjectLabel(form.project_ids[0], projects, true) || "1 Proyecto seleccionado")
+                                        : `${form.project_ids.length} Proyectos (${form.project_ids.map(id => formatReminderProjectLabel(id, projects, false)).filter(Boolean).join(", ")})`
+                                }
+                            </span>
+                            <ChevronDown className={`w-4 h-4 text-slate-400 ml-2 flex-shrink-0 transition-transform ${isProjectDropdownOpen ? "rotate-180" : ""}`} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => { setShowNewProjectInput(prev => !prev); setIsProjectDropdownOpen(false); }}
+                            title="Añadir proyecto rápido para pendientes"
+                            className={`px-3 py-2.5 rounded-xl border-2 text-sm font-bold transition-colors flex items-center justify-center shrink-0 ${
+                                showNewProjectInput
+                                    ? "bg-blue-600 text-white border-blue-600"
+                                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-blue-600 hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30"
+                            }`}
+                        >
+                            <Plus size={16} />
+                        </button>
+                    </div>
+
+                    {showNewProjectInput && (
+                        <div className="mt-2 flex gap-2">
+                            <input
+                                type="text"
+                                autoFocus
+                                placeholder="Nombre del proyecto rápido..."
+                                className="flex-1 min-w-0 px-3 py-2 rounded-xl border-2 border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 outline-none text-sm focus:border-blue-500"
+                                value={newProjectName}
+                                onChange={e => setNewProjectName(e.target.value)}
+                                onKeyDown={e => {
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        handleAddCustomProject();
+                                    } else if (e.key === "Escape") {
+                                        setShowNewProjectInput(false);
+                                        setNewProjectName("");
+                                    }
+                                }}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => handleAddCustomProject()}
+                                disabled={!newProjectName.trim()}
+                                className="px-3 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold hover:bg-blue-700 transition-colors disabled:opacity-40 flex items-center gap-1 shrink-0"
+                            >
+                                <Check size={14} /> Agregar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setShowNewProjectInput(false); setNewProjectName(""); }}
+                                className="px-2.5 py-2 border-2 border-slate-200 dark:border-slate-700 text-slate-500 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                                title="Cancelar"
+                            >
+                                <X size={14} />
+                            </button>
+                        </div>
+                    )}
 
                     {isProjectDropdownOpen && (
                         <>
                             <div className="fixed inset-0 z-40" onClick={() => setIsProjectDropdownOpen(false)} />
-                            <div className="absolute z-50 left-0 right-0 mt-1 bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-xl shadow-xl max-h-60 overflow-y-auto p-1.5">
+                            <div className="absolute z-50 left-0 right-0 mt-1 bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-xl shadow-xl max-h-64 overflow-y-auto p-1.5">
                                 <div
                                     onClick={() => { clearProjectSelect(); setIsProjectDropdownOpen(false); }}
                                     className={`px-3 py-2 text-sm rounded-lg cursor-pointer flex items-center justify-between hover:bg-slate-100 dark:hover:bg-slate-800 ${form.project_ids.length === 0 ? "font-bold text-blue-600 bg-blue-50 dark:bg-blue-950/40" : "text-slate-700 dark:text-slate-300"}`}
@@ -701,7 +863,46 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                                     <span>General / No asociado</span>
                                     {form.project_ids.length === 0 && <Check className="w-4 h-4 text-blue-600" />}
                                 </div>
+
+                                {availableCustomProjects.length > 0 && (
+                                    <>
+                                        <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                                        <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                            Proyectos rápidos (Pendientes)
+                                        </div>
+                                        {availableCustomProjects.map(cpName => {
+                                            const customId = makeCustomProjectId(cpName);
+                                            const isSelected = form.project_ids.includes(customId);
+                                            return (
+                                                <div
+                                                    key={customId}
+                                                    onClick={() => toggleProjectSelect(customId)}
+                                                    className={`px-3 py-2 text-sm rounded-lg cursor-pointer flex items-center justify-between hover:bg-slate-100 dark:hover:bg-slate-800 mb-0.5 ${isSelected ? "font-semibold text-blue-600 bg-blue-50 dark:bg-blue-950/40" : "text-slate-700 dark:text-slate-300"}`}
+                                                >
+                                                    <span className="truncate flex items-center gap-1.5">
+                                                        <span className="truncate">{cpName}</span>
+                                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 shrink-0">
+                                                            Rápido
+                                                        </span>
+                                                    </span>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={isSelected}
+                                                        onChange={() => {}}
+                                                        className="w-4 h-4 accent-blue-600 rounded cursor-pointer ml-2 flex-shrink-0"
+                                                    />
+                                                </div>
+                                            );
+                                        })}
+                                    </>
+                                )}
+
                                 <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                                {availableCustomProjects.length > 0 && projects.length > 0 && (
+                                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                        Proyectos PACT
+                                    </div>
+                                )}
                                 {projects.map(p => {
                                     const isSelected = form.project_ids.includes(p.id);
                                     return (
@@ -720,6 +921,18 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                                         </div>
                                     );
                                 })}
+
+                                <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setIsProjectDropdownOpen(false);
+                                        setShowNewProjectInput(true);
+                                    }}
+                                    className="w-full px-3 py-2 text-sm font-bold text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center gap-1.5 text-left transition-colors"
+                                >
+                                    <Plus size={14} /> Añadir proyecto nuevo...
+                                </button>
                             </div>
                         </>
                     )}
@@ -741,13 +954,64 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label className="block text-xs font-bold uppercase tracking-widest text-slate-500 mb-1">Tipo</label>
-                    <select
-                        className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:border-blue-500 outline-none text-sm"
-                        value={form.type}
-                        onChange={e => setField("type", e.target.value)}
-                    >
-                        {TASK_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
+                    <div className="flex gap-2">
+                        <select
+                            className="flex-1 min-w-0 px-3 py-2.5 rounded-xl border-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:border-blue-500 outline-none text-sm"
+                            value={form.type}
+                            onChange={e => setField("type", e.target.value)}
+                        >
+                            {typeOptions.map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                        <button
+                            type="button"
+                            onClick={() => setShowNewTypeInput(prev => !prev)}
+                            title="Añadir nuevo tipo"
+                            className={`px-3 py-2.5 rounded-xl border-2 text-sm font-bold transition-colors flex items-center justify-center shrink-0 ${
+                                showNewTypeInput
+                                    ? "bg-blue-600 text-white border-blue-600"
+                                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-blue-600 hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30"
+                            }`}
+                        >
+                            <Plus size={16} />
+                        </button>
+                    </div>
+                    {showNewTypeInput && (
+                        <div className="mt-2 flex gap-2">
+                            <input
+                                type="text"
+                                autoFocus
+                                placeholder="Nuevo tipo (ej: Inspección, Cotización)..."
+                                className="flex-1 min-w-0 px-3 py-2 rounded-xl border-2 border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 outline-none text-sm focus:border-blue-500"
+                                value={newTypeName}
+                                onChange={e => setNewTypeName(e.target.value)}
+                                onKeyDown={e => {
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        handleAddCustomType();
+                                    } else if (e.key === "Escape") {
+                                        setShowNewTypeInput(false);
+                                        setNewTypeName("");
+                                    }
+                                }}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => handleAddCustomType()}
+                                disabled={!newTypeName.trim()}
+                                className="px-3 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold hover:bg-blue-700 transition-colors disabled:opacity-40 flex items-center gap-1 shrink-0"
+                            >
+                                <Check size={14} /> Agregar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setShowNewTypeInput(false); setNewTypeName(""); }}
+                                className="px-2.5 py-2 border-2 border-slate-200 dark:border-slate-700 text-slate-500 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                                title="Cancelar"
+                            >
+                                <X size={14} />
+                            </button>
+                        </div>
+                    )}
                 </div>
                 <div>
                     <label className="block text-xs font-bold uppercase tracking-widest text-slate-500 mb-1">Estado</label>

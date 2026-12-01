@@ -4,7 +4,17 @@ vi.mock("@/lib/supabase", () => ({
     supabase: {},
 }));
 
-import { calculateNextDueDate, formatRecurrenceLabel, previewNextDueDates } from "./taskUtils";
+import {
+    calculateNextDueDate,
+    formatRecurrenceLabel,
+    previewNextDueDates,
+    isCustomProjectId,
+    makeCustomProjectId,
+    getCustomProjectName,
+    formatReminderProjectLabel,
+    mergeUniqueLabels,
+    mergeReminderTypes,
+} from "./taskUtils";
 
 describe("taskUtils recurrence helpers", () => {
     it("calculates next due date for daily recurrence (24h per day)", () => {
@@ -178,5 +188,36 @@ describe("taskUtils recurrence helpers", () => {
             recurrence_interval: 1,
             recurrence_config: { mode: "month_relative_weekday", weekday: 1, ordinal: 3, anchorWeekday: 4 },
         })).toBe("Lunes (sem. 3.º jueves, cada mes)");
+    });
+});
+
+describe("taskUtils custom projects and types helpers", () => {
+    it("creates and detects custom project IDs cleanly", () => {
+        const id = makeCustomProjectId("  Oficina   Central ");
+        expect(id).toBe("custom:Oficina Central");
+        expect(isCustomProjectId(id)).toBe(true);
+        expect(isCustomProjectId("550e8400-e29b-41d4-a716-446655440000")).toBe(false);
+        expect(getCustomProjectName(id)).toBe("Oficina Central");
+    });
+
+    it("formats both official PACT projects and custom quick projects", () => {
+        const realProjects = [{ id: "p1", num_act: "AC-1001", name: "Puente Norte" }];
+        expect(formatReminderProjectLabel("p1", realProjects, false)).toBe("AC-1001");
+        expect(formatReminderProjectLabel("p1", realProjects, true)).toBe("AC-1001 – Puente Norte");
+        expect(formatReminderProjectLabel("custom:Mantenimiento", realProjects, false)).toBe("Mantenimiento");
+        expect(formatReminderProjectLabel("custom:Mantenimiento", realProjects, true)).toBe("Mantenimiento");
+    });
+
+    it("merges unique labels case-insensitively and preserves Otro at the end for types", () => {
+        expect(mergeUniqueLabels(["Inspección", "seguimiento"], ["inspección", "Cotización"])).toEqual([
+            "Inspección",
+            "seguimiento",
+            "Cotización",
+        ]);
+        const mergedTypes = mergeReminderTypes(["Inspección", "email", "Cotización"]);
+        expect(mergedTypes).toContain("Inspección");
+        expect(mergedTypes).toContain("Cotización");
+        expect(mergedTypes.filter(t => t.toLowerCase() === "email").length).toBe(1);
+        expect(mergedTypes[mergedTypes.length - 1]).toBe("Otro");
     });
 });

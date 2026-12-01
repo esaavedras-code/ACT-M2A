@@ -3,7 +3,18 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import { getLocalStorageItem } from "@/lib/utils";
-import { getUserReminders, createNextRecurrenceIfNeeded, formatRecurrenceLabel, RecurrenceConfig } from "@/lib/taskUtils";
+import {
+    getUserReminders,
+    createNextRecurrenceIfNeeded,
+    formatRecurrenceLabel,
+    RecurrenceConfig,
+    isCustomProjectId,
+    getCustomProjectName,
+    makeCustomProjectId,
+    formatReminderProjectLabel,
+    mergeUniqueLabels,
+    getCustomReminderOptions,
+} from "@/lib/taskUtils";
 import { Search, ChevronDown, ChevronUp, AlertTriangle, Clock, CheckCircle, RefreshCw, Loader2, Pencil, Trash2, Tag, CalendarDays, User, Repeat } from "lucide-react";
 
 type Reminder = {
@@ -54,6 +65,7 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
     const [reminders, setReminders] = useState<Reminder[]>([]);
     const [loading, setLoading] = useState(true);
     const [projects, setProjects] = useState<{ id: string; name: string; num_act: string }[]>([]);
+    const [customProjects, setCustomProjects] = useState<string[]>([]);
 
     // Filtros
     const [search, setSearch] = useState("");
@@ -91,17 +103,31 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                 if (session?.user?.user_metadata?.name) userName = session.user.user_metadata.name;
             }
 
-            const { data: proj } = await supabase.from("projects").select("id, name, num_act").order("name");
+            const [{ data: proj }, customOpts] = await Promise.all([
+                supabase.from("projects").select("id, name, num_act").order("name"),
+                getCustomReminderOptions(),
+            ]);
             if (proj) setProjects(proj);
 
+            let detectedCustomProjects: string[] = [];
             if (userEmail) {
                 const data = await getUserReminders(userEmail, userName);
                 const withProjects = data.map((r: any) => {
                     const pIds: string[] = Array.isArray(r.project_ids) && r.project_ids.length > 0
                         ? r.project_ids
                         : (r.project_id ? [r.project_id] : []);
-                    const pNames = pIds.map(id => proj?.find(p => p.id === id)?.num_act).filter(Boolean) as string[];
-                    const mainProjectName = pNames.length > 0 ? pNames.join(", ") : (proj?.find(p => p.id === r.project_id)?.num_act || "General");
+                    pIds.forEach(id => {
+                        if (isCustomProjectId(id)) {
+                            const name = getCustomProjectName(id);
+                            if (name) detectedCustomProjects.push(name);
+                        }
+                    });
+                    const pNames = pIds
+                        .map(id => formatReminderProjectLabel(id, proj || [], false))
+                        .filter(Boolean);
+                    const mainProjectName = pNames.length > 0
+                        ? pNames.join(", ")
+                        : (formatReminderProjectLabel(r.project_id || "", proj || [], false) || "General");
                     return {
                         ...r,
                         project_ids: pIds,
@@ -111,6 +137,7 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                 });
                 setReminders(withProjects);
             }
+            setCustomProjects(mergeUniqueLabels(customOpts.customProjects, detectedCustomProjects).sort((a, b) => a.localeCompare(b)));
         } catch (err) {
             console.error("Error fetching reminders:", err);
         } finally {
@@ -232,7 +259,20 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                     onChange={e => setFilterProject(e.target.value)}
                 >
                     <option value="all">Todos los proyectos</option>
-                    {projects.map(p => <option key={p.id} value={p.id}>{p.num_act} – {p.name}</option>)}
+                    {customProjects.length > 0 && (
+                        <optgroup label="Proyectos rápidos (Pendientes)">
+                            {customProjects.map(cp => (
+                                <option key={makeCustomProjectId(cp)} value={makeCustomProjectId(cp)}>{cp}</option>
+                            ))}
+                        </optgroup>
+                    )}
+                    {customProjects.length > 0 ? (
+                        <optgroup label="Proyectos PACT">
+                            {projects.map(p => <option key={p.id} value={p.id}>{p.num_act} – {p.name}</option>)}
+                        </optgroup>
+                    ) : (
+                        projects.map(p => <option key={p.id} value={p.id}>{p.num_act} – {p.name}</option>)
+                    )}
                 </select>
                 <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-400 font-semibold whitespace-nowrap">Ordenar por:</span>

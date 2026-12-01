@@ -572,3 +572,165 @@ export async function getUserReminders(userEmail: string, userName?: string): Pr
         return [];
     }
 }
+
+export const CUSTOM_PROJECT_PREFIX = "custom:";
+
+export const DEFAULT_TASK_TYPES = [
+    "Email",
+    "Llamada",
+    "Por contestar",
+    "Reunión",
+    "Seguimiento",
+    "Documento",
+    "Facturación",
+    "Permiso",
+    "RFI",
+    "Submittal",
+    "Otro",
+];
+
+const CUSTOM_PROJECTS_STORAGE_KEY = "pact_custom_reminder_projects";
+const CUSTOM_TYPES_STORAGE_KEY = "pact_custom_reminder_types";
+
+export function normalizeOptionLabel(label: string | null | undefined): string {
+    return (label || "").trim().replace(/\s+/g, " ");
+}
+
+export function isCustomProjectId(id: string | null | undefined): boolean {
+    return typeof id === "string" && id.startsWith(CUSTOM_PROJECT_PREFIX);
+}
+
+export function getCustomProjectName(id: string | null | undefined): string {
+    if (!id) return "";
+    return isCustomProjectId(id) ? id.slice(CUSTOM_PROJECT_PREFIX.length) : id;
+}
+
+export function makeCustomProjectId(name: string): string {
+    return `${CUSTOM_PROJECT_PREFIX}${normalizeOptionLabel(name)}`;
+}
+
+export function formatReminderProjectLabel(
+    id: string,
+    realProjects: { id: string; num_act?: string; name?: string }[],
+    includeFullName = false
+): string {
+    if (isCustomProjectId(id)) {
+        return getCustomProjectName(id);
+    }
+    const found = realProjects.find(p => p.id === id);
+    if (!found) return "";
+    if (includeFullName) {
+        return found.num_act && found.name ? `${found.num_act} – ${found.name}` : (found.num_act || found.name || "");
+    }
+    return found.num_act || found.name || "";
+}
+
+export function mergeUniqueLabels(existing: string[], extra: string[]): string[] {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const raw of [...existing, ...extra]) {
+        const clean = normalizeOptionLabel(raw);
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            result.push(clean);
+        }
+    }
+    return result;
+}
+
+export function mergeReminderTypes(customTypes: string[]): string[] {
+    const baseWithoutOtro = DEFAULT_TASK_TYPES.filter(t => t !== "Otro");
+    const merged = mergeUniqueLabels(baseWithoutOtro, customTypes);
+    if (!merged.some(t => t.toLowerCase() === "otro")) {
+        merged.push("Otro");
+    }
+    return merged;
+}
+
+function readLocalOptions(storageKey: string): string[] {
+    if (typeof window === "undefined") return [];
+    try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+        return [];
+    }
+}
+
+function writeLocalOptions(storageKey: string, items: string[]): void {
+    if (typeof window === "undefined") return;
+    try {
+        window.localStorage.setItem(storageKey, JSON.stringify(items));
+    } catch {
+        // Ignorar errores de almacenamiento local
+    }
+}
+
+export async function getCustomReminderOptions(): Promise<{ customProjects: string[]; customTypes: string[] }> {
+    const localProjects = readLocalOptions(CUSTOM_PROJECTS_STORAGE_KEY);
+    const localTypes = readLocalOptions(CUSTOM_TYPES_STORAGE_KEY);
+
+    let dbProjects: string[] = [];
+    let dbTypes: string[] = [];
+
+    try {
+        const { data, error } = await supabase
+            .from("reminder_custom_options")
+            .select("kind, label")
+            .order("label");
+
+        if (!error && Array.isArray(data)) {
+            data.forEach((row: any) => {
+                const label = normalizeOptionLabel(row?.label);
+                if (!label) return;
+                if (row.kind === "project") dbProjects.push(label);
+                else if (row.kind === "type") dbTypes.push(label);
+            });
+        }
+    } catch (err) {
+        console.warn("No se pudieron cargar opciones personalizadas desde Supabase:", err);
+    }
+
+    const customProjects = mergeUniqueLabels(dbProjects, localProjects).sort((a, b) => a.localeCompare(b));
+    const customTypes = mergeUniqueLabels(dbTypes, localTypes);
+
+    if (dbProjects.length > 0) writeLocalOptions(CUSTOM_PROJECTS_STORAGE_KEY, customProjects);
+    if (dbTypes.length > 0) writeLocalOptions(CUSTOM_TYPES_STORAGE_KEY, customTypes);
+
+    return { customProjects, customTypes };
+}
+
+export async function saveCustomReminderOption(
+    kind: "project" | "type",
+    rawLabel: string,
+    userEmail?: string | null,
+    userName?: string | null
+): Promise<string> {
+    const label = normalizeOptionLabel(rawLabel);
+    if (!label) return "";
+
+    const storageKey = kind === "project" ? CUSTOM_PROJECTS_STORAGE_KEY : CUSTOM_TYPES_STORAGE_KEY;
+    const updatedLocal = mergeUniqueLabels(readLocalOptions(storageKey), [label]);
+    writeLocalOptions(storageKey, updatedLocal);
+
+    try {
+        const { error } = await supabase.from("reminder_custom_options").insert({
+            kind,
+            label,
+            user_email: userEmail || null,
+            created_by: userName || null,
+        });
+        // Ignorar error 23505 (ya existe por índice único case-insensitive)
+        if (error && error.code !== "23505") {
+            console.warn("Aviso guardando opción personalizada en Supabase:", error);
+        }
+    } catch (err) {
+        console.warn("Error guardando opción personalizada en Supabase:", err);
+    }
+
+    return label;
+}

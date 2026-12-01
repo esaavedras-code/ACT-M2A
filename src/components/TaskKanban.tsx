@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { getLocalStorageItem } from "@/lib/utils";
-import { getUserReminders, createNextRecurrenceIfNeeded, formatRecurrenceLabel, RecurrenceConfig } from "@/lib/taskUtils";
+import { getUserReminders, createNextRecurrenceIfNeeded, formatRecurrenceLabel, RecurrenceConfig, formatReminderProjectLabel } from "@/lib/taskUtils";
 import { Loader2, Repeat } from "lucide-react";
 
 type Reminder = {
@@ -66,8 +66,10 @@ export default function TaskKanban({ onEdit }: Props) {
                 const pIds: string[] = Array.isArray(r.project_ids) && r.project_ids.length > 0
                     ? r.project_ids
                     : (r.project_id ? [r.project_id] : []);
-                const pNames = pIds.map(id => projects.find(p => p.id === id)?.num_act).filter(Boolean) as string[];
-                const mainProjectName = pNames.length > 0 ? pNames.join(", ") : (projects.find(p => p.id === r.project_id)?.num_act || "General");
+                const pNames = pIds.map(id => formatReminderProjectLabel(id, projects, false)).filter(Boolean);
+                const mainProjectName = pNames.length > 0
+                    ? pNames.join(", ")
+                    : (formatReminderProjectLabel(r.project_id || "", projects, false) || "General");
                 return {
                     ...r,
                     project_ids: pIds,
