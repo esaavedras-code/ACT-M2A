@@ -25,7 +25,12 @@ interface ValidationResult {
     material_specification?: string;
 }
 
-const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDirty?: () => void, onSaved?: () => void }>(function MfgCertForm({ projectId, numAct, onDirty, onSaved }, ref) {
+type MfgFocusTarget = {
+    itemNum: string;
+    nonce: number;
+};
+
+const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDirty?: () => void, onSaved?: () => void, focusTarget?: MfgFocusTarget | null }>(function MfgCertForm({ projectId, numAct, onDirty, onSaved, focusTarget }, ref) {
     const [certs, setCerts] = useState<any[]>([]);
     const [contractItems, setContractItems] = useState<any[]>([]);
     const [paymentCerts, setPaymentCerts] = useState<any[]>([]);
@@ -44,6 +49,9 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
     const [sumSearchText, setSumSearchText] = useState("");
     const [sumSearchItemId, setSumSearchItemId] = useState("");
     const [isSumDropdownOpen, setIsSumDropdownOpen] = useState(false);
+    const balancePanelRef = useRef<HTMLDivElement | null>(null);
+    const lastFocusNonceRef = useRef<number | null>(null);
+    const [highlightBalancePanel, setHighlightBalancePanel] = useState(false);
 
     // Función para calcular la suma de CMs aprobados para un ítem en específico
     const calculateTotalForItemId = (itemId: string) => {
@@ -92,14 +100,45 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
             const loadData = async () => {
                 await fetchContractor();
                 const cItems = await fetchItems();
-                if (cItems) {
-                    await fetchCerts(cItems);
-                }
-                await fetchPaymentCerts();
+                await Promise.all([
+                    cItems ? fetchCerts(cItems) : Promise.resolve(),
+                    fetchPaymentCerts()
+                ]);
             };
             loadData();
         }
     }, [projectId]);
+
+    useEffect(() => {
+        if (!focusTarget || !hasLoaded || contractItems.length === 0) return;
+        if (lastFocusNonceRef.current === focusTarget.nonce) return;
+
+        const normTarget = (focusTarget.itemNum || "").toString().replace(/^0+/, "").trim().toUpperCase();
+        const matchedItem = contractItems.find(
+            it => (it.item_num || "").toString().replace(/^0+/, "").trim().toUpperCase() === normTarget
+        );
+
+        if (!matchedItem) return;
+        lastFocusNonceRef.current = focusTarget.nonce;
+
+        setSumSearchItemId(matchedItem.id);
+        setSumSearchText(`Pt. ${stripLeadingZeros(matchedItem.item_num)}: ${matchedItem.description}`);
+        setIsSumDropdownOpen(false);
+        setHighlightBalancePanel(true);
+
+        const scrollTimer = setTimeout(() => {
+            balancePanelRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 150);
+
+        const clearTimer = setTimeout(() => {
+            setHighlightBalancePanel(false);
+        }, 4000);
+
+        return () => {
+            clearTimeout(scrollTimer);
+            clearTimeout(clearTimer);
+        };
+    }, [focusTarget, hasLoaded, contractItems]);
 
     const fetchPaymentCerts = async () => {
         const { data } = await supabase
@@ -558,7 +597,10 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
             ]} />
 
             {/* ====== PANEL: BUSCADOR DE ACUMULADO POR PARTIDA ====== */}
-            <div className="relative bg-gradient-to-br from-emerald-50 via-white to-teal-50 dark:from-slate-900 dark:via-slate-900 dark:to-emerald-950 rounded-3xl border border-emerald-200 dark:border-emerald-900/40 shadow-lg overflow-visible p-5">
+            <div
+                ref={balancePanelRef}
+                className={`relative bg-gradient-to-br from-emerald-50 via-white to-teal-50 dark:from-slate-900 dark:via-slate-900 dark:to-emerald-950 rounded-3xl border border-emerald-200 dark:border-emerald-900/40 shadow-lg overflow-visible p-5 transition-all duration-300 ${highlightBalancePanel ? 'ring-4 ring-orange-400/80 shadow-orange-200/50' : ''}`}
+            >
                 <div className="flex items-center gap-3 mb-4">
                     <div className="w-9 h-9 rounded-2xl bg-emerald-500 flex items-center justify-center shadow-md shadow-emerald-200 dark:shadow-emerald-900">
                         <Factory size={18} className="text-white" />

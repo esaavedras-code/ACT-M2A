@@ -62,11 +62,22 @@ function isExpired(date_expiry: string, date_substantial_completion?: string | n
     return expiry < referenceDate;
 }
 
-const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDirty?: () => void, onSaved?: () => void }>(function ComplianceForm({ projectId, numAct, onDirty, onSaved }, ref) {
+type ComplianceFocusTarget = {
+    docId?: string;
+    docType?: string;
+    subcontractorName?: string;
+    customDocName?: string;
+    nonce: number;
+};
+
+const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onDirty?: () => void, onSaved?: () => void, focusTarget?: ComplianceFocusTarget | null }>(function ComplianceForm({ projectId, numAct, onDirty, onSaved, focusTarget }, ref) {
     const [records, setRecords] = useState<ComplianceRecord[]>([]);
     const [loading, setLoading] = useState(false);
     const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
-    const lastRowRef = useRef<HTMLTableRowElement>(null);
+    const lastRowRef = useRef<HTMLTableRowElement | null>(null);
+    const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
+    const lastFocusNonceRef = useRef<number | null>(null);
+    const [highlightedIdx, setHighlightedIdx] = useState<number | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [uploadTargetIdx, setUploadTargetIdx] = useState<number | null>(null);
     const [activeSubcontractModal, setActiveSubcontractModal] = useState<number | null>(null);
@@ -227,6 +238,55 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
             };
         }
     }, [projectId]);
+
+    useEffect(() => {
+        if (!focusTarget || records.length === 0) return;
+        if (lastFocusNonceRef.current === focusTarget.nonce) return;
+
+        let targetIdx = -1;
+        if (focusTarget.docId) {
+            targetIdx = records.findIndex(r => r.id === focusTarget.docId);
+        }
+        if (targetIdx === -1 && focusTarget.docType) {
+            targetIdx = records.findIndex(r => {
+                const sameType = (r.doc_type || "") === (focusTarget.docType || "");
+                const sameSub = (r.subcontractor_name || "") === (focusTarget.subcontractorName || "");
+                const sameCustom = focusTarget.docType === "Otros"
+                    ? (r.custom_doc_name || "") === (focusTarget.customDocName || "")
+                    : true;
+                return sameType && sameSub && sameCustom;
+            });
+        }
+
+        if (targetIdx === -1) return;
+        lastFocusNonceRef.current = focusTarget.nonce;
+
+        if (records[targetIdx].is_sub_doc) {
+            for (let p = targetIdx - 1; p >= 0; p--) {
+                if (!records[p].is_sub_doc) {
+                    setExpandedRows(prev => ({ ...prev, [p]: true }));
+                    break;
+                }
+            }
+        }
+
+        setHighlightedIdx(targetIdx);
+        const scrollTimer = setTimeout(() => {
+            const rowEl = rowRefs.current[targetIdx];
+            if (rowEl) {
+                rowEl.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+        }, 150);
+
+        const clearTimer = setTimeout(() => {
+            setHighlightedIdx(prev => (prev === targetIdx ? null : prev));
+        }, 4000);
+
+        return () => {
+            clearTimeout(scrollTimer);
+            clearTimeout(clearTimer);
+        };
+    }, [focusTarget, records]);
 
     const buildNewRecord = (docType?: string, subName?: string, isSub?: boolean, isSubcontractor?: boolean, subNumber?: string): ComplianceRecord => ({
         project_id: projectId,
@@ -495,8 +555,8 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                                         {r.is_subcontractor ? (
                                             /* ── Fila compacta: sólo índice · checkbox · nombre en Contrat/sub · expandir en Tipo · añadir doc en Recibido ── */
                                             <tr
-                                                ref={isLast ? lastRowRef : undefined}
-                                                className="hover:bg-emerald-50/40 dark:hover:bg-emerald-900/10 transition-colors bg-emerald-50/20 dark:bg-emerald-900/5 border-l-4 border-l-emerald-400"
+                                                ref={(el) => { rowRefs.current[idx] = el; if (isLast) lastRowRef.current = el; }}
+                                                className={`hover:bg-emerald-50/40 dark:hover:bg-emerald-900/10 transition-colors bg-emerald-50/20 dark:bg-emerald-900/5 border-l-4 border-l-emerald-400 ${highlightedIdx === idx ? 'ring-2 ring-inset ring-red-500 bg-red-100/80 dark:bg-red-900/30' : ''}`}
                                             >
                                                 {/* Index / Número de Subcontrato manual (1) */}
                                                 <td className="px-2 py-2 text-center w-16">
@@ -592,8 +652,8 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                                         ) : (
                                             /* ── Fila normal ── */
                                             <tr
-                                                ref={isLast ? lastRowRef : undefined}
-                                                className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group ${isSubcontracts ? 'bg-slate-50/50 dark:bg-slate-800/30' : ''}`}
+                                                ref={(el) => { rowRefs.current[idx] = el; if (isLast) lastRowRef.current = el; }}
+                                                className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group ${isSubcontracts ? 'bg-slate-50/50 dark:bg-slate-800/30' : ''} ${highlightedIdx === idx ? 'ring-2 ring-inset ring-red-500 bg-red-100/80 dark:bg-red-900/30' : ''}`}
                                             >
                                                 {/* Index */}
                                                 <td className="px-2 py-2 text-center w-16">
@@ -804,7 +864,11 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                                             const subIsOtros = sub.doc_type === "Otros";
 
                                             return (
-                                                <tr key={`sub-${sidx}`} className="bg-emerald-50/20 dark:bg-emerald-900/5 border-l-4 border-l-emerald-200 animate-in slide-in-from-top-1 duration-200">
+                                                <tr
+                                                    key={`sub-${sidx}`}
+                                                    ref={(el) => { rowRefs.current[sidx] = el; }}
+                                                    className={`bg-emerald-50/20 dark:bg-emerald-900/5 border-l-4 border-l-emerald-200 animate-in slide-in-from-top-1 duration-200 ${highlightedIdx === sidx ? 'ring-2 ring-inset ring-red-500 bg-red-100/80 dark:bg-red-900/30' : ''}`}
+                                                >
                                                     {/* Sangría (2 celdas vacías = índice + checkbox) */}
                                                     <td colSpan={2} className="px-2 py-2 text-center">
                                                         <span className="text-emerald-400 text-xs pl-4">↳</span>

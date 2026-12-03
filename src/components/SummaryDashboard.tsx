@@ -6,11 +6,16 @@ import { calculateSummaryMetrics } from "@/lib/projectSummary";
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { Clock, DollarSign, PieChart, Activity, AlertCircle, Layers, ShieldAlert, Info, X } from "lucide-react";
+import { Clock, DollarSign, PieChart, Activity, AlertCircle, Layers, ShieldAlert, Info, X, ChevronRight } from "lucide-react";
 import { formatCurrency, roundedAmt, formatDate, formatNumber, getFederalSharePct, stripLeadingZeros } from "@/lib/utils";
 import { useUserRole } from "@/hooks/useUserRole";
 
-export default function SummaryDashboard({ projectId, numAct }: { projectId?: string, numAct?: string }) {
+export type WarningNavigationTarget =
+    | { tab: "compliance"; docId?: string; docType?: string; subcontractorName?: string; customDocName?: string; nonce: number }
+    | { tab: "mfg"; itemNum: string; nonce: number }
+    | { tab: "project2"; section: "info"; field: "fmis_end_date"; nonce: number };
+
+export default function SummaryDashboard({ projectId, numAct, onNavigateWarning }: { projectId?: string, numAct?: string, onNavigateWarning?: (target: WarningNavigationTarget) => void }) {
     const { role } = useUserRole();
     const [metrics, setMetrics] = useState({
         time: { total: 0, used: 0, revised: 0, balance: 0, percent: 0 },
@@ -117,7 +122,7 @@ export default function SummaryDashboard({ projectId, numAct }: { projectId?: st
 
         const { data: complianceData } = await supabase
             .from("labor_compliance")
-            .select("doc_type, date_expiry, subcontractor_name, custom_doc_name, status")
+            .select("id, doc_type, date_expiry, subcontractor_name, custom_doc_name, status")
             .eq("project_id", projectId);
 
         const expired = (complianceData || []).filter((doc: any) => {
@@ -342,12 +347,22 @@ export default function SummaryDashboard({ projectId, numAct }: { projectId?: st
             </div>
 
             {fmisAlert && (
-                <div className={`flex items-center gap-3 p-4 rounded-xl border animate-pulse ${
-                    fmisAlert.status === 'expired' 
-                        ? 'bg-red-50 border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300' 
-                        : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300'
-                }`}>
-                    <AlertCircle size={20} />
+                <button
+                    type="button"
+                    onClick={() => onNavigateWarning?.({
+                        tab: "project2",
+                        section: "info",
+                        field: "fmis_end_date",
+                        nonce: Date.now()
+                    })}
+                    title="Haz clic para ver o editar FMIS End Date en Entrada de datos"
+                    className={`w-full text-left flex items-center gap-3 p-4 rounded-xl border animate-pulse cursor-pointer transition-all hover:shadow-md hover:brightness-[0.98] group ${
+                        fmisAlert.status === 'expired' 
+                            ? 'bg-red-50 border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300' 
+                            : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300'
+                    }`}
+                >
+                    <AlertCircle size={20} className="shrink-0" />
                     <div className="flex-1">
                         <p className="text-sm font-bold">
                             {fmisAlert.status === 'expired' 
@@ -355,32 +370,69 @@ export default function SummaryDashboard({ projectId, numAct }: { projectId?: st
                                 : `¡AVISO FMIS! Quedan solo ${fmisAlert.daysLeft} dias para la fecha limite del FMIS.`}
                         </p>
                     </div>
-                </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider opacity-75 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0">
+                        Ver <ChevronRight size={15} />
+                    </span>
+                </button>
             )}
 
             {expiredDocs.length > 0 && (
                 <div className="flex flex-col gap-3 p-4 rounded-xl border bg-red-50 border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300 shadow-sm">
-                    <div className="flex items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const firstDoc = expiredDocs[0];
+                            if (firstDoc) {
+                                onNavigateWarning?.({
+                                    tab: "compliance",
+                                    docId: firstDoc.id,
+                                    docType: firstDoc.doc_type,
+                                    subcontractorName: firstDoc.subcontractor_name,
+                                    customDocName: firstDoc.custom_doc_name,
+                                    nonce: Date.now()
+                                });
+                            }
+                        }}
+                        title="Haz clic para ir a Cumplimiento Laboral"
+                        className="w-full text-left flex items-center gap-3 cursor-pointer group hover:opacity-90 transition-opacity"
+                    >
                         <ShieldAlert className="text-red-600 dark:text-red-400 shrink-0 animate-pulse" size={22} />
                         <div className="flex-1">
                             <p className="text-sm font-black text-red-900 dark:text-red-200">
                                 🚨 ¡CUMPLIMIENTO LABORAL! Se detectaron {expiredDocs.length} {expiredDocs.length === 1 ? 'documento vencido' : 'documentos vencidos'}.
                             </p>
                         </div>
-                    </div>
-                    <div className="pl-9 space-y-1.5 max-h-40 overflow-y-auto custom-scrollbar">
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black uppercase tracking-wider text-red-700 dark:text-red-300 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0">
+                            Ir a Cumplimiento <ChevronRight size={14} />
+                        </span>
+                    </button>
+                    <div className="pl-9 space-y-1 max-h-40 overflow-y-auto custom-scrollbar">
                         {expiredDocs.map((doc, idx) => {
                             const docNameDetail = doc.doc_type === "Otros" ? (doc.custom_doc_name || "Otros") : doc.doc_type;
                             const displayName = doc.subcontractor_name 
                                 ? `${docNameDetail} (${doc.subcontractor_name})` 
                                 : docNameDetail;
                             return (
-                                <div key={idx} className="flex flex-col sm:flex-row sm:justify-between text-xs font-bold gap-1 sm:gap-4 border-b border-red-100 dark:border-red-900/10 pb-1 last:border-0 last:pb-0">
-                                    <span className="text-slate-800 dark:text-slate-200">• {displayName}</span>
-                                    <span className="text-red-700 dark:text-red-400 font-extrabold whitespace-nowrap">
+                                <button
+                                    type="button"
+                                    key={doc.id || idx}
+                                    onClick={() => onNavigateWarning?.({
+                                        tab: "compliance",
+                                        docId: doc.id,
+                                        docType: doc.doc_type,
+                                        subcontractorName: doc.subcontractor_name,
+                                        customDocName: doc.custom_doc_name,
+                                        nonce: Date.now()
+                                    })}
+                                    title="Haz clic para ir a este documento en Cumplimiento Laboral"
+                                    className="w-full text-left flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs font-bold gap-1 sm:gap-4 border-b border-red-100 dark:border-red-900/10 py-1.5 px-2 -mx-2 rounded-lg last:border-0 hover:bg-red-100/70 dark:hover:bg-red-900/40 transition-colors cursor-pointer group"
+                                >
+                                    <span className="text-slate-800 dark:text-slate-200 group-hover:underline">• {displayName}</span>
+                                    <span className="inline-flex items-center gap-1.5 text-red-700 dark:text-red-400 font-extrabold whitespace-nowrap">
                                         (Venció el {formatDate(doc.date_expiry)})
+                                        <ChevronRight size={13} className="opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
                                     </span>
-                                </div>
+                                </button>
                             );
                         })}
                     </div>
@@ -389,14 +441,31 @@ export default function SummaryDashboard({ projectId, numAct }: { projectId?: st
 
             {mfgBlockedAlerts.length > 0 && (
                 <div className="flex flex-col gap-3 p-4 rounded-xl border bg-orange-50 border-orange-200 text-orange-800 dark:bg-orange-900/20 dark:border-orange-800 dark:text-orange-300 shadow-sm">
-                    <div className="flex items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const firstItem = mfgBlockedAlerts[0]?.items?.[0];
+                            if (firstItem?.item_num) {
+                                onNavigateWarning?.({
+                                    tab: "mfg",
+                                    itemNum: firstItem.item_num,
+                                    nonce: Date.now()
+                                });
+                            }
+                        }}
+                        title="Haz clic para ver el balance en Certificados de Manufactura"
+                        className="w-full text-left flex items-center gap-3 cursor-pointer group hover:opacity-90 transition-opacity"
+                    >
                         <AlertCircle className="text-orange-600 dark:text-orange-400 shrink-0 animate-pulse" size={22} />
                         <div className="flex-1">
                             <p className="text-sm font-black text-orange-900 dark:text-orange-200">
                                 🚨 ¡CERTIFICADOS DE MANUFACTURA INSUFICIENTES!
                             </p>
                         </div>
-                    </div>
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black uppercase tracking-wider text-orange-700 dark:text-orange-300 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0">
+                            Ir a Balance CM <ChevronRight size={14} />
+                        </span>
+                    </button>
                     <div className="pl-9 space-y-3 max-h-60 overflow-y-auto custom-scrollbar">
                         {mfgBlockedAlerts.map((alert, idx) => (
                             <div key={idx} className="space-y-1.5">
@@ -404,15 +473,28 @@ export default function SummaryDashboard({ projectId, numAct }: { projectId?: st
                                     En la Certificación de Pago #{alert.cert_num}:
                                 </p>
                                 {alert.items.map((it: any, i: number) => (
-                                    <div key={i} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-[10px] font-bold text-orange-700 dark:text-orange-400">
-                                        <span className="bg-orange-100 dark:bg-orange-900/40 px-1.5 py-0.5 rounded font-black whitespace-nowrap">Partida {stripLeadingZeros(it.item_num)}</span>
-                                        <span className="leading-tight">
+                                    <button
+                                        type="button"
+                                        key={i}
+                                        onClick={() => onNavigateWarning?.({
+                                            tab: "mfg",
+                                            itemNum: it.item_num,
+                                            nonce: Date.now()
+                                        })}
+                                        title={`Haz clic para ver el balance de la Partida ${stripLeadingZeros(it.item_num)} en Certificados de Manufactura`}
+                                        className="w-full text-left flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 text-[10px] font-bold text-orange-700 dark:text-orange-400 py-1.5 px-2 -mx-2 rounded-lg hover:bg-orange-100/80 dark:hover:bg-orange-900/40 transition-colors cursor-pointer group"
+                                    >
+                                        <span className="bg-orange-100 dark:bg-orange-900/40 px-1.5 py-0.5 rounded font-black whitespace-nowrap group-hover:bg-orange-200 dark:group-hover:bg-orange-800/70 transition-colors">Partida {stripLeadingZeros(it.item_num)}</span>
+                                        <span className="leading-tight group-hover:underline">
                                             {it.isPaid ? 'Ya se pagó' : 'Se quiere pagar'} <span className="font-black">{formatNumber(it.qtyToPay)} {it.unit}</span>, pero solo hay <span className="font-black">{formatNumber(it.available <= 0 ? 0 : it.available)} {it.unit}</span> con CM aprobado.
                                         </span>
-                                        <span className="bg-orange-200 dark:bg-orange-800 px-1.5 py-0.5 rounded font-black text-orange-800 dark:text-orange-200 whitespace-nowrap sm:ml-auto">
-                                            Faltan {formatNumber(it.missing)} {it.unit}
+                                        <span className="inline-flex items-center gap-1 sm:ml-auto">
+                                            <span className="bg-orange-200 dark:bg-orange-800 px-1.5 py-0.5 rounded font-black text-orange-800 dark:text-orange-200 whitespace-nowrap">
+                                                Faltan {formatNumber(it.missing)} {it.unit}
+                                            </span>
+                                            <ChevronRight size={13} className="opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0" />
                                         </span>
-                                    </div>
+                                    </button>
                                 ))}
                             </div>
                         ))}

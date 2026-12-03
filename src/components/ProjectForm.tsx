@@ -20,7 +20,13 @@ const DOC_TYPES = ["Orden de comienzo", "Project Agreement", "Proposal", "Contra
 import { TodayButton } from "./TodayButton";
 
 
-const ProjectForm = forwardRef<FormRef, { projectId?: string, userRole?: string, onDirty?: () => void, onSaved?: (newId?: string) => void }>(function ProjectForm({ projectId, userRole, onDirty, onSaved }, ref) {
+type ProjectFocusTarget = {
+    section: "info";
+    field: "fmis_end_date";
+    nonce: number;
+};
+
+const ProjectForm = forwardRef<FormRef, { projectId?: string, userRole?: string, onDirty?: () => void, onSaved?: (newId?: string) => void, focusTarget?: ProjectFocusTarget | null }>(function ProjectForm({ projectId, userRole, onDirty, onSaved, focusTarget }, ref) {
     const [formData, setFormData] = useState({
         num_act: "",
         num_federal: "",
@@ -79,6 +85,32 @@ const ProjectForm = forwardRef<FormRef, { projectId?: string, userRole?: string,
     const [aiResponse, setAiResponse] = useState("");
     const [approvedExtDays, setApprovedExtDays] = useState(0);
     const agreementRef = useRef<{ save: () => Promise<void> }>(null);
+    const fmisFieldRef = useRef<HTMLDivElement | null>(null);
+    const fmisInputRef = useRef<HTMLInputElement | null>(null);
+    const lastFocusNonceRef = useRef<number | null>(null);
+    const [highlightFmis, setHighlightFmis] = useState(false);
+
+    useEffect(() => {
+        if (!mounted || !focusTarget || focusTarget.field !== "fmis_end_date") return;
+        if (lastFocusNonceRef.current === focusTarget.nonce) return;
+
+        lastFocusNonceRef.current = focusTarget.nonce;
+        setHighlightFmis(true);
+
+        const scrollTimer = setTimeout(() => {
+            fmisFieldRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+            fmisInputRef.current?.focus();
+        }, 200);
+
+        const clearTimer = setTimeout(() => {
+            setHighlightFmis(false);
+        }, 4000);
+
+        return () => {
+            clearTimeout(scrollTimer);
+            clearTimeout(clearTimer);
+        };
+    }, [mounted, focusTarget]);
 
     // Memorizar funciones de carga para evitar re-ejecuciones de efectos innecesarias
     const fetchDocuments = useCallback(async () => {
@@ -1701,12 +1733,16 @@ const ProjectForm = forwardRef<FormRef, { projectId?: string, userRole?: string,
                                 />
                             </div>
                         </div>
-                        <div className="space-y-1">
+                        <div
+                            ref={fmisFieldRef}
+                            className={`space-y-1 transition-all duration-300 ${highlightFmis ? 'ring-4 ring-amber-400 bg-amber-50/70 dark:bg-amber-900/20 rounded-xl p-2 -m-2' : ''}`}
+                        >
                             <label className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                                 FMIS END DATE
                             </label>
                             <div className="relative">
                                 <input
+                                    ref={fmisInputRef}
                                     type="date"
                                     className="input-field border-emerald-200 dark:border-emerald-800 focus:ring-emerald-500 pr-12"
                                     style={getFieldStyle('fmis_end_date')}

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { getLocalStorageItem, formatProjectNumber } from "@/lib/utils";
 import FloatingFormActions from "@/components/FloatingFormActions";
+import type { WarningNavigationTarget } from "@/components/SummaryDashboard";
 
 import dynamic from "next/dynamic";
 
@@ -55,6 +56,7 @@ function ProjectDetailContent() {
     const [selectedSection, setSelectedSection] = useState("info");
     const [selectedMfgSection, setSelectedMfgSection] = useState("mfg");
     const [underConstructionOpen, setUnderConstructionOpen] = useState(false);
+    const [warningNavTarget, setWarningNavTarget] = useState<WarningNavigationTarget | null>(null);
 
     // Refs para guardado unificado
     const projectFormRef = useRef<any>(null);
@@ -179,12 +181,15 @@ function ProjectDetailContent() {
         return true;
     });
 
-    const handleTabChange = (newTab: string) => {
+    const handleTabChange = (newTab: string, preserveNavTarget = false) => {
         const targetTab = tabs.find(t => t.id === newTab) || filteredTabs.find(t => t.id === newTab);
         if (targetTab?.underConstruction || targetTab?.wip) {
             alert(`La sección de '${targetTab.label}' se encuentra actualmente EN CONSTRUCCIÓN.`);
             // No retornamos para dejarle ver qué hay, o podríamos retornar para bloquearlo.
             // Según la instrucción de Enrique, solo pide poner el mensaje.
+        }
+        if (!preserveNavTarget) {
+            setWarningNavTarget(null);
         }
         if (newTab === activeTab) return;
         if (isDirty) {
@@ -193,6 +198,16 @@ function ProjectDetailContent() {
         }
         setIsDirty(false);
         setActiveTab(newTab);
+    };
+
+    const handleWarningNavigation = (target: WarningNavigationTarget) => {
+        setWarningNavTarget(target);
+        if (target.tab === "project2") {
+            setSelectedSection(target.section);
+        } else if (target.tab === "mfg") {
+            setSelectedMfgSection("mfg");
+        }
+        handleTabChange(target.tab, true);
     };
 
 
@@ -555,7 +570,7 @@ function ProjectDetailContent() {
 
 
                             <Suspense fallback={<div className="p-20 text-center flex flex-col items-center gap-4"><Loader2 className="animate-spin text-blue-500" size={32} /><span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Preparando sección...</span></div>}>
-                                {activeTab === "dashboard"   && <SummaryDashboard projectId={id} />}
+                                {activeTab === "dashboard"   && <SummaryDashboard projectId={id} onNavigateWarning={handleWarningNavigation} />}
                                 {activeTab === "project2" && (
                                     <div className="space-y-6">
                                         <div className="bg-gradient-to-r from-blue-600/10 to-transparent p-6 rounded-2xl shadow-sm border border-blue-100 dark:border-blue-900/50">
@@ -587,6 +602,7 @@ function ProjectDetailContent() {
                                                         ref={projectFormRef}
                                                         projectId={id} 
                                                         userRole={role}
+                                                        focusTarget={warningNavTarget?.tab === "project2" ? warningNavTarget : null}
                                                         onSaved={(newId) => {
                                                             setIsDirty(false);
                                                             if (newId && !id) {
@@ -631,7 +647,7 @@ function ProjectDetailContent() {
                                 )}
                                 {activeTab === "items"       && <ItemsForm ref={activeRef} projectId={id} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} readOnly={true} onlyOriginals={false} />}
                                 {activeTab === "materials"   && <MaterialsForm ref={activeRef} projectId={id} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} />}
-                                {activeTab === "compliance"  && <ComplianceForm ref={activeRef} projectId={id} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} />}
+                                {activeTab === "compliance"  && <ComplianceForm ref={activeRef} projectId={id} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} focusTarget={warningNavTarget?.tab === "compliance" ? warningNavTarget : null} />}
                                 {activeTab === "cho"         && <CHOForm ref={activeRef} projectId={id} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} />}
                                 {activeTab === "payment"     && <PaymentCertForm ref={activeRef} projectId={id} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} />}
                                 {activeTab === "mfg"         && (
@@ -656,7 +672,7 @@ function ProjectDetailContent() {
                                             </div>
                                         </div>
                                         <div className="mt-8">
-                                            {selectedMfgSection === "mfg" && <MfgCertForm ref={activeRef} projectId={id} numAct={numAct} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} />}
+                                            {selectedMfgSection === "mfg" && <MfgCertForm ref={activeRef} projectId={id} numAct={numAct} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} focusTarget={warningNavTarget?.tab === "mfg" ? warningNavTarget : null} />}
                                             {selectedMfgSection === "icc" && <InitialCertificationForm ref={activeRef} projectId={id} onSaved={() => setIsDirty(false)} onDirty={() => setIsDirty(true)} />}
                                         </div>
                                     </div>
