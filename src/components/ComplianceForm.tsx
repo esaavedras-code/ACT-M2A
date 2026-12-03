@@ -26,6 +26,12 @@ const COMPLIANCE_DOCS = [
 
 const COMPLIANCE_STATUSES = ["Aprobado", "Deficiente", "No requerido"];
 
+type ComplianceFile = {
+    url: string;
+    name: string;
+    uploaded_at?: string;
+};
+
 type ComplianceRecord = {
     id?: string;
     project_id?: string;
@@ -43,9 +49,20 @@ type ComplianceRecord = {
     email_sent_14d?: boolean;
     file_url?: string;
     file_name?: string;
+    files?: ComplianceFile[];
     assigned_items?: any[];
     payment_plan_dates?: string[];
 };
+
+function getRecordFiles(r: ComplianceRecord): ComplianceFile[] {
+    if (Array.isArray(r.files) && r.files.length > 0) {
+        return r.files.filter((f): f is ComplianceFile => Boolean(f && f.url));
+    }
+    if (r.file_url) {
+        return [{ url: r.file_url, name: r.file_name || "Documento" }];
+    }
+    return [];
+}
 
 function isExpired(date_expiry: string, date_substantial_completion?: string | null): boolean {
     if (!date_expiry || date_expiry === "N/A" || date_expiry.toUpperCase() === "N/A") return false;
@@ -206,6 +223,7 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                 ...r,
                 email_sent_14d: r.email_sent_14d || false,
                 subcontract_number: r.subcontract_number || "",
+                files: getRecordFiles(r),
             }))
             .sort((a, b) => {
                 const subA = (a.subcontractor_name || "").toLowerCase();
@@ -304,12 +322,14 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
         email_sent_14d: false,
         file_url: "",
         file_name: "",
+        files: [],
         payment_plan_dates: [],
     });
 
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
-        if (!file || uploadTargetIdx === null || !projectId) return;
+        const targetIdx = uploadTargetIdx;
+        if (!file || targetIdx === null || !projectId) return;
         
         setLoading(true);
         try {
@@ -317,7 +337,7 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
             const safeName = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_');
             
             // Obtener el registro correspondiente al archivo que se está subiendo
-            const record = records[uploadTargetIdx];
+            const record = records[targetIdx];
             let storagePath = "";
             
             if (record?.is_sub_doc || record?.subcontractor_name) {
@@ -334,9 +354,26 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
             if (storageErr) throw storageErr;
             
             const { data: urlData } = supabase.storage.from("project-documents").getPublicUrl(storagePath);
-            
-            updateRecord(uploadTargetIdx, 'file_url', urlData.publicUrl);
-            updateRecord(uploadTargetIdx, 'file_name', file.name);
+            const newFile: ComplianceFile = {
+                url: urlData.publicUrl,
+                name: file.name,
+                uploaded_at: new Date().toISOString(),
+            };
+
+            setRecords(prev => {
+                if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+                const next = [...prev];
+                const existingFiles = getRecordFiles(next[targetIdx]);
+                const updatedFiles = [newFile, ...existingFiles];
+                next[targetIdx] = {
+                    ...next[targetIdx],
+                    files: updatedFiles,
+                    file_url: newFile.url,
+                    file_name: newFile.name,
+                };
+                return next;
+            });
+            if (onDirty) onDirty();
 
             // Registrar en project_documents para que aparezca en el explorador de archivos
             await supabase.from("project_documents").insert({
@@ -355,6 +392,23 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
             setUploadTargetIdx(null);
             if (fileInputRef.current) fileInputRef.current.value = "";
         }
+    };
+
+    const removeFileFromRecord = (idx: number, fileIdx: number) => {
+        setRecords(prev => {
+            if (idx < 0 || idx >= prev.length) return prev;
+            const next = [...prev];
+            const currentFiles = getRecordFiles(next[idx]);
+            const updatedFiles = currentFiles.filter((_, i) => i !== fileIdx);
+            next[idx] = {
+                ...next[idx],
+                files: updatedFiles,
+                file_url: updatedFiles[0]?.url || "",
+                file_name: updatedFiles[0]?.name || "",
+            };
+            return next;
+        });
+        if (onDirty) onDirty();
     };
 
     const addRecord = (current?: ComplianceRecord[], silent?: boolean) => {
@@ -423,6 +477,7 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
             for (const r of records) {
                 // Remove id to allow updating properly
                 const id = (r as any).id;
+                const recordFiles = getRecordFiles(r);
                 const payload = {
                     project_id: projectId,
                     doc_type: r.doc_type,
@@ -437,8 +492,9 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                     is_general: false,
                     custom_doc_name: r.custom_doc_name || null,
                     email_sent_14d: r.email_sent_14d || false,
-                    file_url: r.file_url || null,
-                    file_name: r.file_name || null,
+                    file_url: recordFiles[0]?.url || null,
+                    file_name: recordFiles[0]?.name || null,
+                    files: recordFiles,
                     assigned_items: r.assigned_items || null,
                     payment_plan_dates: r.payment_plan_dates || [],
                 };
@@ -501,6 +557,71 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                 }
             }, 50);
         }
+    };
+
+    const renderDocumentCell = (record: ComplianceRecord, rowIdx: number, compact = false) => {
+        const files = getRecordFiles(record);
+        const iconSize = compact ? 14 : 16;
+        const removeSize = compact ? 12 : 13;
+
+        return (
+            <div className="flex flex-col items-center justify-center gap-1 min-w-[90px]">
+                {files.length > 0 && (
+                    <div className="flex flex-col gap-1 w-full max-w-[170px]">
+                        {files.map((f, fIdx) => {
+                            const uploadedLabel = f.uploaded_at
+                                ? ` (${new Date(f.uploaded_at).toLocaleDateString('es-PR')})`
+                                : '';
+                            return (
+                                <div
+                                    key={`${f.url}-${fIdx}`}
+                                    className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded border text-[10px] ${
+                                        fIdx === 0
+                                            ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-semibold'
+                                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                                    }`}
+                                >
+                                    <a
+                                        href={f.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="flex items-center gap-1 min-w-0 flex-1 hover:underline"
+                                        title={`Ver: ${f.name || 'Documento'}${uploadedLabel}`}
+                                    >
+                                        <FileText size={iconSize - 2} className="shrink-0" />
+                                        <span className="truncate">{f.name || `Doc #${files.length - fIdx}`}</span>
+                                    </a>
+                                    <button
+                                        type="button"
+                                        onClick={() => removeFileFromRecord(rowIdx, fIdx)}
+                                        className="text-slate-300 hover:text-red-500 shrink-0"
+                                        title="Quitar este archivo"
+                                    >
+                                        <X size={removeSize} />
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+                <button
+                    type="button"
+                    onClick={() => {
+                        setUploadTargetIdx(rowIdx);
+                        if (fileInputRef.current) fileInputRef.current.click();
+                    }}
+                    className={`inline-flex items-center gap-1 transition-colors rounded px-1.5 py-0.5 ${
+                        files.length > 0
+                            ? 'text-[10px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                            : 'text-slate-400 hover:text-blue-500 p-1'
+                    }`}
+                    title={files.length > 0 ? "Subir nuevo archivo sin borrar los anteriores" : "Adjuntar documento"}
+                >
+                    <Upload size={files.length > 0 ? 12 : iconSize} />
+                    {files.length > 0 && <span>Subir otro</span>}
+                </button>
+            </div>
+        );
     };
 
     return (
@@ -829,20 +950,7 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
 
                                                 {/* Documento */}
                                                 <td className="px-2 py-2 text-center">
-                                                    {!isSubcontracts && (
-                                                        <div className="flex justify-center items-center h-full">
-                                                            {r.file_url ? (
-                                                                <div className="flex items-center gap-1 bg-blue-50 dark:bg-blue-900/20 px-2 py-1 rounded border border-blue-100 dark:border-blue-800">
-                                                                    <a href={r.file_url} target="_blank" rel="noreferrer" className="text-blue-500 hover:text-blue-700" title="Ver documento"><FileText size={16} /></a>
-                                                                    <button type="button" onClick={() => updateRecord(idx, 'file_url', null)} className="text-slate-300 hover:text-red-500 ml-1" title="Quitar adjunto"><X size={14} /></button>
-                                                                </div>
-                                                            ) : (
-                                                                <button type="button" onClick={() => { setUploadTargetIdx(idx); if (fileInputRef.current) fileInputRef.current.click(); }} className="text-slate-400 hover:text-blue-500 transition-colors p-1" title="Adjuntar documento">
-                                                                    <Upload size={16} />
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    )}
+                                                    {!isSubcontracts && renderDocumentCell(r, idx, false)}
                                                 </td>
 
                                                 {/* Eliminar */}
@@ -969,18 +1077,7 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
 
                                                     {/* Archivo */}
                                                     <td className="px-2 py-2 text-center">
-                                                        <div className="flex justify-center items-center h-full">
-                                                            {sub.file_url ? (
-                                                                <div className="flex items-center gap-1 bg-blue-50 dark:bg-blue-900/20 px-1 py-1 rounded border border-blue-100 dark:border-blue-800">
-                                                                    <a href={sub.file_url} target="_blank" rel="noreferrer" className="text-blue-500 hover:text-blue-700" title="Ver documento"><FileText size={14} /></a>
-                                                                    <button type="button" onClick={() => updateRecord(sidx, 'file_url', null)} className="text-slate-300 hover:text-red-500" title="Quitar adjunto"><X size={12} /></button>
-                                                                </div>
-                                                            ) : (
-                                                                <button type="button" onClick={() => { setUploadTargetIdx(sidx); if (fileInputRef.current) fileInputRef.current.click(); }} className="text-slate-400 hover:text-blue-500 transition-colors p-1" title="Adjuntar documento">
-                                                                    <Upload size={14} />
-                                                                </button>
-                                                            )}
-                                                        </div>
+                                                        {renderDocumentCell(sub, sidx, true)}
                                                     </td>
 
                                                     {/* Eliminar subregistro */}
