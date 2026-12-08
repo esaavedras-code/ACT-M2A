@@ -2,9 +2,9 @@
 
 import React, { useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { supabase } from "@/lib/supabase";
-import { Save, ListChecks, Plus, Trash2, Info, PlusSquare, FileText, Printer, Search, Package } from "lucide-react";
+import { Save, ListChecks, Plus, Trash2, Info, PlusSquare, FileText, Printer, Search, Package, Factory, ExternalLink, Loader2 } from "lucide-react";
 import FloatingFormActions from "./FloatingFormActions";
-import { formatCurrency, formatNumber, roundedAmt, sortItemsNaturally, compareItemsByColumn, computeMosBalancesByItem, normalizeItemNumKey, type SortDirection } from "@/lib/utils";
+import { formatCurrency, formatNumber, roundedAmt, sortItemsNaturally, compareItemsByColumn, computeMosBalancesByItem, normalizeItemNumKey, stripLeadingZeros, type SortDirection } from "@/lib/utils";
 import type { FormRef } from "./ProjectForm";
 import mfgItemsData from "@/lib/mfgItems.json";
 
@@ -24,6 +24,9 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
     const [items, setItems] = useState<any[]>([]);
     const [chos, setChos] = useState<any[]>([]);
     const [certs, setCerts] = useState<any[]>([]);
+    const [mfgCerts, setMfgCerts] = useState<any[]>([]);
+    const [mfgDocs, setMfgDocs] = useState<any[]>([]);
+    const [openingDocPath, setOpeningDocPath] = useState<string | null>(null);
     const [project, setProject] = useState<any>(null);
     const [priceSuggestions, setPriceSuggestions] = useState<Record<string, number[]>>({});
     const [expandedItem, setExpandedItem] = useState<number | null>(null);
@@ -51,6 +54,8 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
             fetchItems();
             fetchCHOs();
             fetchCerts();
+            fetchMfgCerts();
+            fetchMfgDocs();
             fetchPriceHistory();
 
             // Sincronización en tiempo real
@@ -59,6 +64,8 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'contract_items', filter: `project_id=eq.${projectId}` }, () => fetchItems())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'chos', filter: `project_id=eq.${projectId}` }, () => fetchCHOs())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_certifications', filter: `project_id=eq.${projectId}` }, () => fetchCerts())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'manufacturing_certificates', filter: `project_id=eq.${projectId}` }, () => fetchMfgCerts())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'project_documents', filter: `project_id=eq.${projectId}` }, () => fetchMfgDocs())
                 .subscribe();
 
             return () => {
@@ -104,6 +111,59 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
     const fetchCerts = async () => {
         const { data } = await supabase.from("payment_certifications").select("*").eq("project_id", projectId).order('cert_num', { ascending: true });
         if (data) setCerts(data);
+    };
+
+    const fetchMfgCerts = async () => {
+        const { data } = await supabase
+            .from("manufacturing_certificates")
+            .select("*")
+            .eq("project_id", projectId)
+            .order('cert_date', { ascending: true });
+        if (data) setMfgCerts(data);
+    };
+
+    const fetchMfgDocs = async () => {
+        const { data } = await supabase
+            .from("project_documents")
+            .select("id, file_name, storage_path, doc_type, section, uploaded_at")
+            .eq("project_id", projectId)
+            .or("doc_type.eq.mfg,section.eq.mfg");
+        if (data) setMfgDocs(data);
+    };
+
+    const getMfgDocsForItem = (itemNum: string) => {
+        const itNum = stripLeadingZeros(itemNum);
+        if (!itNum) return [];
+        return mfgDocs.filter((d) => {
+            const name = d.file_name || "";
+            const m = name.match(/Item\s+([\d,\s]+)\s+AC-/i);
+            if (m) {
+                const nums = m[1].split(',').map((n: string) => stripLeadingZeros(n.trim()));
+                return nums.includes(itNum);
+            }
+            return (
+                name.includes(`Item ${itNum} `) ||
+                name.includes(`Item ${itNum}.`) ||
+                name.includes(`Item ${itNum}_`)
+            );
+        });
+    };
+
+    const openMfgDoc = async (storagePath: string) => {
+        if (!storagePath) return;
+        setOpeningDocPath(storagePath);
+        try {
+            const { data, error } = await supabase.storage
+                .from("project-documents")
+                .createSignedUrl(storagePath, 3600);
+            if (error || !data?.signedUrl) throw error || new Error("No se pudo generar el enlace");
+            window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+        } catch (err) {
+            console.error("Error abriendo certificado de manufactura:", err);
+            alert("No se pudo abrir el archivo del certificado de manufactura.");
+        } finally {
+            setOpeningDocPath(null);
+        }
     };
 
     const getCHOQty = (itemNum: string, onlyApproved: boolean = false) => {
@@ -469,6 +529,36 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
                             const remainingQty = totalQty - paidQty;
                             const mosInfo = mosBalancesByItem[normalizeItemNumKey(item.item_num)];
 
+                            const isLSItem = item.unit === 'LS' || item.unit === 'LUMP SUM';
+                            const mfgUnitLabel = isLSItem ? 'CM' : (item.unit || '');
+                            const itemMfgCerts = mfgCerts.filter((mc) => {
+                                if (mc.is_multiple && Array.isArray(mc.item_ids)) {
+                                    return item.id ? mc.item_ids.includes(item.id) : false;
+                                }
+                                if (item.id && mc.item_id === item.id) return true;
+                                if (!mc.item_id && mc.item_num && item.item_num) {
+                                    return normalizeItemNumKey(mc.item_num) === normalizeItemNumKey(item.item_num);
+                                }
+                                return false;
+                            });
+                            const mfgBreakdown = itemMfgCerts.map((mc) => {
+                                const qty = mc.is_multiple
+                                    ? (parseFloat(mc.multiple_quantities?.[item.id] ?? mc.quantity) || 0)
+                                    : (parseFloat(mc.quantity) || 0);
+                                return {
+                                    id: mc.id,
+                                    manufacturerName: mc.manufacturer_name,
+                                    materialDescription: mc.material_description,
+                                    certDate: mc.cert_date,
+                                    qty,
+                                    validationStatus: mc.validation_status
+                                };
+                            });
+                            const totalMfgQty = mfgBreakdown.reduce((sum, m) => sum + (m.qty || 0), 0);
+                            const mfgTargetQty = isLSItem ? (parseFloat(item.mfg_cert_qty) || 1) : paidQty;
+                            const mfgBalance = totalMfgQty - mfgTargetQty;
+                            const itemMfgDocs = getMfgDocsForItem(item.item_num);
+
                             return (
                                 <React.Fragment key={idx}>
                                     <tr className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors align-top">
@@ -769,6 +859,119 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
                                                                     </>
                                                                 ) : (
                                                                     <div className="text-xs font-bold text-slate-400 italic">Esta partida no ha sido cobrada en ninguna certificación todavía.</div>
+                                                                )}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Manufacturing Certificates Horizontal Breakdown */}
+                                                        <div className="bg-white dark:bg-slate-800 rounded-lg border border-slate-100 dark:border-slate-700 shadow-sm">
+                                                            <div className="bg-slate-50 dark:bg-slate-900 border-b border-slate-100 dark:border-slate-700 p-2 px-3 flex flex-wrap items-center justify-between gap-2">
+                                                                <div className="flex items-center gap-2">
+                                                                    <Factory size={12} className="text-amber-500" />
+                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">Certificados de Manufactura</span>
+                                                                    {item.requires_mfg_cert && (
+                                                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-[9px] font-black uppercase">
+                                                                            Requerido{isLSItem ? ` (${item.mfg_cert_qty || 1} CM)` : ''}
+                                                                        </span>
+                                                                    )}
+                                                                    {item.requires_mfg_cert && item.mfg_cert_description && (
+                                                                        <span className="text-[10px] text-slate-400 italic truncate max-w-[260px]" title={item.mfg_cert_description}>
+                                                                            • {item.mfg_cert_description}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                {itemMfgDocs.length > 0 && (
+                                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                                        {itemMfgDocs.map((doc) => (
+                                                                            <button
+                                                                                key={doc.id || doc.storage_path || doc.file_name}
+                                                                                type="button"
+                                                                                disabled={!doc.storage_path || openingDocPath === doc.storage_path}
+                                                                                onClick={() => doc.storage_path && openMfgDoc(doc.storage_path)}
+                                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-[10px] font-bold transition-colors disabled:opacity-50"
+                                                                                title={`Abrir archivo: ${doc.file_name}`}
+                                                                            >
+                                                                                {openingDocPath === doc.storage_path ? (
+                                                                                    <Loader2 size={11} className="animate-spin" />
+                                                                                ) : (
+                                                                                    <FileText size={11} />
+                                                                                )}
+                                                                                <span className="max-w-[180px] truncate">{doc.file_name}</span>
+                                                                                <ExternalLink size={10} />
+                                                                            </button>
+                                                                        ))}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                            <div className="p-4 overflow-x-auto">
+                                                                <div className="flex flex-nowrap gap-8 items-center w-max">
+                                                                {mfgBreakdown.length > 0 ? (
+                                                                    <>
+                                                                        {mfgBreakdown.map((m, i) => (
+                                                                            <div key={`mfg-${m.id || i}`} className="flex flex-col items-center min-w-[110px] max-w-[180px]">
+                                                                                <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center" title={m.manufacturerName || 'Sin fabricante'}>
+                                                                                    {m.manufacturerName || 'Sin fabricante'}
+                                                                                </span>
+                                                                                {m.certDate && (
+                                                                                    <span className="text-[9px] text-slate-400 mb-1 whitespace-nowrap">
+                                                                                        {new Date(`${String(m.certDate).slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: '2-digit' })}
+                                                                                    </span>
+                                                                                )}
+                                                                                <span className="text-sm font-black text-slate-700 dark:text-slate-200">
+                                                                                    {formatNumber(m.qty)}
+                                                                                    {mfgUnitLabel && <span className="text-[9px] font-bold ml-1 opacity-70">{mfgUnitLabel}</span>}
+                                                                                </span>
+                                                                                {m.materialDescription && (
+                                                                                    <span className="text-[10px] font-medium text-slate-400 mt-1 truncate max-w-full text-center" title={m.materialDescription}>
+                                                                                        {m.materialDescription}
+                                                                                    </span>
+                                                                                )}
+                                                                                {m.validationStatus && (
+                                                                                    <span className={`mt-1 px-1.5 py-0.5 rounded text-[8px] font-black uppercase ${
+                                                                                        m.validationStatus === 'CUMPLE'
+                                                                                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                                                                            : m.validationStatus === 'REVISAR'
+                                                                                                ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                                                                                                : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300'
+                                                                                    }`}>
+                                                                                        {m.validationStatus}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        ))}
+                                                                        <div className="border-l-2 border-slate-100 dark:border-slate-700 h-10 mx-2"></div>
+                                                                        <div className="flex flex-col items-center min-w-[90px]">
+                                                                            <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 mb-1 whitespace-nowrap">TOTAL CM</span>
+                                                                            <span className="text-sm font-black text-amber-600 dark:text-amber-400">
+                                                                                {formatNumber(totalMfgQty)}
+                                                                                {mfgUnitLabel && <span className="text-[9px] font-bold ml-1 opacity-70">{mfgUnitLabel}</span>}
+                                                                            </span>
+                                                                            {item.requires_mfg_cert && (
+                                                                                <span className={`text-[10px] font-bold mt-1 whitespace-nowrap ${
+                                                                                    mfgBalance < -0.001
+                                                                                        ? 'text-red-500'
+                                                                                        : Math.abs(mfgBalance) <= 0.001
+                                                                                            ? 'text-emerald-600 dark:text-emerald-400'
+                                                                                            : 'text-blue-600 dark:text-blue-400'
+                                                                                }`}>
+                                                                                    {mfgBalance < -0.001
+                                                                                        ? `Faltan ${formatNumber(Math.abs(mfgBalance))} ${mfgUnitLabel}`
+                                                                                        : isLSItem
+                                                                                            ? 'Completo'
+                                                                                            : Math.abs(mfgBalance) <= 0.001
+                                                                                                ? 'Completo'
+                                                                                                : `Disp: ${formatNumber(mfgBalance)} ${mfgUnitLabel}`}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                    </>
+                                                                ) : (
+                                                                    <div className={`text-xs font-bold italic ${item.requires_mfg_cert ? 'text-amber-600/80 dark:text-amber-400/80' : 'text-slate-400'}`}>
+                                                                        {item.requires_mfg_cert
+                                                                            ? 'Esta partida requiere certificado de manufactura, pero no hay certificados registrados todavía.'
+                                                                            : 'No hay certificados de manufactura registrados para esta partida.'}
+                                                                    </div>
                                                                 )}
                                                                 </div>
                                                             </div>
