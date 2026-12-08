@@ -387,3 +387,123 @@ export function compareItemsByColumn(
 
     return direction === 'asc' ? comparison : -comparison;
 }
+
+export interface MosItemBalance {
+    balance: number;
+    qty: number;
+    mosPU: number;
+}
+
+/**
+ * Normaliza un número de partida para emparejar referencias entre contrato y certificaciones.
+ */
+export function normalizeItemNumKey(itemNum: unknown): string {
+    if (itemNum === null || itemNum === undefined) return '';
+    const trimmed = String(itemNum).trim().toUpperCase();
+    if (!trimmed) return '';
+    return trimmed.replace(/^0+/, '') || '0';
+}
+
+/**
+ * Calcula el balance pendiente de Material on Site (MOS) por partida a partir de las certificaciones.
+ * Sigue la misma lógica secuencial (adiciones y deducciones) usada en el resumen del proyecto.
+ */
+export function computeMosBalancesByItem(
+    certs: any[],
+    contractItems: any[] = []
+): Record<string, MosItemBalance> {
+    if (!Array.isArray(certs) || certs.length === 0) return {};
+
+    const orderedCerts = [...certs]
+        .filter((c) => c && !c.excluded)
+        .sort((a, b) => (Number(a.cert_num) || 0) - (Number(b.cert_num) || 0));
+
+    const getCertItems = (cert: any): any[] => {
+        if (Array.isArray(cert?.items)) return cert.items;
+        if (Array.isArray(cert?.items?.list)) return cert.items.list;
+        return [];
+    };
+
+    const baseUnitPriceByNorm = new Map<string, number>();
+    contractItems.forEach((it) => {
+        const key = normalizeItemNumKey(it?.item_num);
+        if (key && !baseUnitPriceByNorm.has(key)) {
+            baseUnitPriceByNorm.set(key, parseFloat(it?.unit_price) || 0);
+        }
+    });
+
+    const getInvoicePU = (normNum: string, currentCertIdx: number): number => {
+        for (let i = currentCertIdx; i >= 0; i--) {
+            const its = getCertItems(orderedCerts[i]);
+            const match = its.find(
+                (itx: any) =>
+                    normalizeItemNumKey(itx?.item_num) === normNum &&
+                    itx?.has_material_on_site &&
+                    parseFloat(itx?.mos_unit_price) > 0
+            );
+            if (match) return parseFloat(match.mos_unit_price);
+        }
+        return 0;
+    };
+
+    const perItemBalance = new Map<string, number>();
+    const lastMosPU = new Map<string, number>();
+
+    orderedCerts.forEach((cert, cIdx) => {
+        const certItems = getCertItems(cert);
+        certItems.forEach((item: any) => {
+            const normNum = normalizeItemNumKey(item?.item_num);
+            if (!normNum) return;
+
+            const workQty = parseFloat(item.quantity) || 0;
+            const manualDeductionQty = parseFloat(item.qty_from_mos) || 0;
+            const hasAddition =
+                !!item.has_material_on_site ||
+                (item.mos_invoice_total && parseFloat(item.mos_invoice_total) > 0);
+
+            const currentBalance = perItemBalance.get(normNum) || 0;
+            const mosPU = getInvoicePU(normNum, cIdx);
+            if (mosPU > 0) lastMosPU.set(normNum, mosPU);
+
+            const up = baseUnitPriceByNorm.has(normNum)
+                ? baseUnitPriceByNorm.get(normNum)!
+                : parseFloat(item.unit_price) || 0;
+            const price = mosPU > 0 ? mosPU : up;
+
+            const additionCostThisCert = hasAddition ? parseFloat(item.mos_invoice_total) || 0 : 0;
+            const balanceForDeduction = currentBalance + additionCostThisCert;
+
+            let deductionQty = 0;
+            if (balanceForDeduction > 0.01) {
+                const availableQty = balanceForDeduction / (price || 1);
+                if (manualDeductionQty > 0) {
+                    deductionQty = Math.min(manualDeductionQty, availableQty);
+                } else if (workQty > 0) {
+                    deductionQty = Math.min(workQty, availableQty);
+                }
+            }
+
+            let nextBalance = currentBalance;
+            if (hasAddition) {
+                nextBalance = roundedAmt(nextBalance + additionCostThisCert, 2);
+            }
+            if (deductionQty > 0) {
+                const deductionCost = roundedAmt(deductionQty * price, 2);
+                nextBalance = Math.max(0, roundedAmt(nextBalance - deductionCost, 2));
+            }
+            perItemBalance.set(normNum, nextBalance);
+        });
+    });
+
+    const result: Record<string, MosItemBalance> = {};
+    perItemBalance.forEach((balance, normNum) => {
+        if (balance > 0.01) {
+            const mosPU = lastMosPU.get(normNum) || 0;
+            const effectivePU = mosPU > 0 ? mosPU : baseUnitPriceByNorm.get(normNum) || 0;
+            const qty = effectivePU > 0 ? balance / effectivePU : 0;
+            result[normNum] = { balance, qty, mosPU };
+        }
+    });
+
+    return result;
+}

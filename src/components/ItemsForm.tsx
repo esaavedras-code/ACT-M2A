@@ -2,9 +2,9 @@
 
 import React, { useEffect, useState, forwardRef, useImperativeHandle } from "react";
 import { supabase } from "@/lib/supabase";
-import { Save, ListChecks, Plus, Trash2, Info, PlusSquare, FileText, Printer, Search } from "lucide-react";
+import { Save, ListChecks, Plus, Trash2, Info, PlusSquare, FileText, Printer, Search, Package } from "lucide-react";
 import FloatingFormActions from "./FloatingFormActions";
-import { formatCurrency, formatNumber, roundedAmt, sortItemsNaturally, compareItemsByColumn, type SortDirection } from "@/lib/utils";
+import { formatCurrency, formatNumber, roundedAmt, sortItemsNaturally, compareItemsByColumn, computeMosBalancesByItem, normalizeItemNumKey, type SortDirection } from "@/lib/utils";
 import type { FormRef } from "./ProjectForm";
 import mfgItemsData from "@/lib/mfgItems.json";
 
@@ -30,6 +30,11 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
     const [loading, setLoading] = useState(false);
     const [searchTerm, setSearchTerm] = useState("");
     const [sortConfig, setSortConfig] = useState<{ key: string; direction: SortDirection }>({ key: 'item_num', direction: 'asc' });
+
+    const mosBalancesByItem = React.useMemo(
+        () => computeMosBalancesByItem(certs, items),
+        [certs, items]
+    );
 
     const handleSort = (key: string) => {
         setSortConfig(prev => {
@@ -462,6 +467,7 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
 
                             const paidQty = paidBreakdown.reduce((sum, b) => sum + (b?.qty || 0), 0);
                             const remainingQty = totalQty - paidQty;
+                            const mosInfo = mosBalancesByItem[normalizeItemNumKey(item.item_num)];
 
                             return (
                                 <React.Fragment key={idx}>
@@ -643,12 +649,12 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
                                         <tr className="bg-blue-50/30 dark:bg-blue-900/10 border-l-2 border-blue-400">
                                             <td colSpan={12} className="px-4 py-4">
                                                 <div className="flex flex-col gap-3">
-                                                    <div className="flex justify-between items-center bg-white dark:bg-slate-800 p-3 rounded-lg border border-slate-100 dark:border-slate-700 shadow-sm">
+                                                    <div className="flex flex-wrap justify-between items-center gap-4 bg-white dark:bg-slate-800 p-3 rounded-lg border border-slate-100 dark:border-slate-700 shadow-sm">
                                                         <div className="space-y-1">
                                                             <span className="text-[10px] font-bold text-slate-400 uppercase">Resumen de Monthly payments</span>
                                                             <h6 className="text-sm font-black text-slate-700 dark:text-slate-200">Partida {item.item_num}</h6>
                                                         </div>
-                                                        <div className="flex gap-6 items-center">
+                                                        <div className="flex flex-wrap gap-6 items-center">
                                                             <div className="text-right">
                                                                 <div className="text-[10px] uppercase font-bold text-slate-400">Cant. Total</div>
                                                                 <div className="text-sm font-black text-slate-700">{formatNumber(totalQty)}</div>
@@ -678,6 +684,20 @@ const ItemsForm = forwardRef<FormRef, { projectId?: string, numAct?: string, onD
                                                                 </div>
                                                                 <div className="text-[9px] font-bold text-slate-400 uppercase mt-1">Pendiente</div>
                                                             </div>
+                                                            {mosInfo && mosInfo.balance > 0.01 && (
+                                                                <div className="text-right pl-6 border-l border-amber-200/70 dark:border-amber-800/50 ml-2">
+                                                                    <div className="text-[10px] uppercase font-bold text-amber-600 dark:text-amber-400 tracking-wider flex items-center justify-end gap-1">
+                                                                        <Package size={11} />
+                                                                        Material on Site
+                                                                    </div>
+                                                                    <div className="text-xl font-black text-amber-600 dark:text-amber-400 leading-none mt-1">
+                                                                        {formatCurrency(mosInfo.balance)}
+                                                                    </div>
+                                                                    <div className="text-[9px] font-bold text-slate-400 uppercase mt-1">
+                                                                        {mosInfo.qty > 0 ? `${formatNumber(mosInfo.qty)} ${item.unit || ''}`.trim() : 'En sitio'}
+                                                                    </div>
+                                                                </div>
+                                                            )}
                                                         </div>
                                                     </div>
 

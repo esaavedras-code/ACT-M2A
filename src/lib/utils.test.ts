@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { roundedAmt } from './utils';
+import { roundedAmt, computeMosBalancesByItem, normalizeItemNumKey } from './utils';
 
 describe('roundedAmt (Bankers Rounding)', () => {
     it('rounds standard decimals correctly', () => {
@@ -26,5 +26,90 @@ describe('roundedAmt (Bankers Rounding)', () => {
         expect(roundedAmt(undefined)).toBe(0);
         expect(roundedAmt("10.123", 2)).toBe(10.12);
         expect(roundedAmt("invalid_string")).toBe(0);
+    });
+});
+
+describe('computeMosBalancesByItem', () => {
+    it('normalizes item numbers with leading zeros', () => {
+        expect(normalizeItemNumKey('017')).toBe('17');
+        expect(normalizeItemNumKey(' 005 ')).toBe('5');
+        expect(normalizeItemNumKey('000')).toBe('0');
+        expect(normalizeItemNumKey('')).toBe('');
+    });
+
+    it('calculates remaining MOS balance and qty across certifications', () => {
+        const contractItems = [
+            { item_num: '17', unit_price: 74 },
+            { item_num: '18', unit_price: 85 }
+        ];
+        const certs = [
+            {
+                cert_num: 1,
+                excluded: false,
+                items: [
+                    {
+                        item_num: '017',
+                        has_material_on_site: true,
+                        mos_invoice_total: 10000,
+                        mos_unit_price: 50,
+                        quantity: 0,
+                        qty_from_mos: 0
+                    }
+                ]
+            },
+            {
+                cert_num: 2,
+                excluded: false,
+                items: [
+                    {
+                        item_num: '17',
+                        has_material_on_site: false,
+                        mos_invoice_total: 0,
+                        quantity: 50,
+                        qty_from_mos: 50
+                    }
+                ]
+            },
+            {
+                cert_num: 3,
+                excluded: true,
+                items: [
+                    {
+                        item_num: '17',
+                        has_material_on_site: true,
+                        mos_invoice_total: 5000,
+                        mos_unit_price: 50
+                    }
+                ]
+            }
+        ];
+
+        const result = computeMosBalancesByItem(certs, contractItems);
+        expect(result['17']).toBeDefined();
+        expect(result['17'].balance).toBe(7500);
+        expect(result['17'].qty).toBe(150);
+        expect(result['17'].mosPU).toBe(50);
+        expect(result['18']).toBeUndefined();
+    });
+
+    it('omits items whose MOS balance has been fully deducted', () => {
+        const contractItems = [{ item_num: '10', unit_price: 100 }];
+        const certs = [
+            {
+                cert_num: 1,
+                items: [
+                    {
+                        item_num: '10',
+                        has_material_on_site: true,
+                        mos_invoice_total: 1000,
+                        mos_unit_price: 50,
+                        quantity: 20
+                    }
+                ]
+            }
+        ];
+
+        const result = computeMosBalancesByItem(certs, contractItems);
+        expect(result['10']).toBeUndefined();
     });
 });
