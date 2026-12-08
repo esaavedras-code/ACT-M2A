@@ -43,7 +43,6 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
 
     const [contractorName, setContractorName] = useState("");
     const [showValidationIdx, setShowValidationIdx] = useState<number | null>(null);
-    const [searchTerm, setSearchTerm] = useState("");
 
     // Estados para el buscador de acumulado de certificados por partida
     const [sumSearchText, setSumSearchText] = useState("");
@@ -570,17 +569,6 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
                         ) : null;
                     })()}
                 </h2>
-                <div className="flex-1 max-w-md mx-6 hidden md:block">
-                    <div className="relative group">
-                        <input 
-                            type="text"
-                            placeholder="Buscar por ítem o fabricante..."
-                            className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl py-2 px-4 text-sm font-medium focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all outline-none"
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                        />
-                    </div>
-                </div>
             </div>
 
             <FloatingFormActions actions={[
@@ -763,25 +751,7 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
             {/* ====== FIN PANEL BUSCADOR ====== */}
 
             <div className="flex flex-col space-y-3">
-                {/* Header Row (Optional for reference) */}
-                <div className="md:hidden px-4 mb-4">
-                    <input 
-                        type="text"
-                        placeholder="Buscar por ítem o fabricante..."
-                        className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl py-2 px-4 text-sm font-medium focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all outline-none"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                    />
-                </div>
-
-                {certs.map((c, originalIdx) => ({ c, originalIdx })).filter(({ c }) => {
-                    if (!searchTerm) return true;
-                    const term = searchTerm.toLowerCase();
-                    const itemMatch = contractItems.find(it => it.id === c.item_id);
-                    if (itemMatch && (itemMatch.item_num?.toLowerCase().includes(term) || itemMatch.description?.toLowerCase().includes(term))) return true;
-                    if (c.manufacturer_name?.toLowerCase().includes(term)) return true;
-                    return false;
-                }).map(({ c, originalIdx: idx }) => {
+                {certs.map((c, idx) => {
                     const selectedItem = contractItems.find(it => it.id === c.item_id);
                     return (
                         <div key={idx} className="flex flex-wrap md:flex-nowrap items-center gap-3 p-4 bg-white dark:bg-slate-900/50 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all">
