@@ -11,10 +11,17 @@
 
 /* Variables de modo nocturno */
 .dark {
+  color-scheme: dark;
   --background: #0f1117;
   --foreground: #e2e8f0;
   --primary: #3b82f6;
   --primary-dark: #2563eb;
+}
+
+.dark select option,
+.dark select optgroup {
+  background-color: #1e293b;
+  color: #f1f5f9;
 }
 
 html {

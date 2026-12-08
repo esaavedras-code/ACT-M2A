@@ -754,7 +754,7 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
                 {certs.map((c, idx) => {
                     const selectedItem = contractItems.find(it => it.id === c.item_id);
                     return (
-                        <div key={idx} className="flex flex-wrap md:flex-nowrap items-center gap-3 p-4 bg-white dark:bg-slate-900/50 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all">
+                        <div key={idx} className="relative flex flex-wrap md:flex-nowrap items-center gap-3 p-4 bg-white dark:bg-slate-900/50 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all">
                             {/* Index */}
                             <div className="text-sm font-bold text-slate-300 w-6">{idx + 1}</div>
 
@@ -773,7 +773,7 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
                                             <p className="text-[10px] font-black text-slate-400 mb-2 uppercase tracking-widest">Seleccionar partidas:</p>
                                             <div className="grid grid-cols-1 gap-1">
                                                 {contractItems.filter(it => it.requires_mfg_cert).map(item => (
-                                                    <label key={item.id} className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer transition-colors ${c.item_ids?.includes(item.id) ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200' : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600'}`}>
+                                                    <label key={item.id} className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer transition-colors ${c.item_ids?.includes(item.id) ? 'bg-emerald-50 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200' : 'hover:bg-slate-50 dark:hover:bg-slate-700/70 text-slate-700 dark:text-slate-200'}`}>
                                                         <input 
                                                             type="checkbox" 
                                                             className="w-4 h-4 rounded border-slate-300 text-emerald-500 focus:ring-emerald-500"
@@ -810,7 +810,7 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
                                             )}
                                         </div>
                                         <select 
-                                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 bg-white text-slate-900 dark:bg-slate-800 dark:text-slate-100 [color-scheme:light] dark:[color-scheme:dark]"
                                             value={c.item_id || ""} 
                                             onChange={e => {
                                                 const m = contractItems.find(it => it.id === e.target.value);
@@ -820,9 +820,9 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
                                                 setCerts(nl);
                                             }}
                                         >
-                                            <option value="">SELECCIONAR PARTIDA...</option>
+                                            <option value="" className="bg-white text-slate-900 dark:bg-slate-800 dark:text-slate-100">SELECCIONAR PARTIDA...</option>
                                             {contractItems.filter(it => it.requires_mfg_cert).map(it => (
-                                                <option key={it.id} value={it.id}>Pt. {stripLeadingZeros(it.item_num)}: {it.description}</option>
+                                                <option key={it.id} value={it.id} className="bg-white text-slate-900 dark:bg-slate-800 dark:text-slate-100">Pt. {stripLeadingZeros(it.item_num)}: {it.description}</option>
                                             ))}
                                         </select>
                                     </div>
@@ -860,7 +860,7 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
                                             <div className="w-6 h-6 bg-emerald-100 rounded-lg flex items-center justify-center">
                                                 <Plus size={12} className="text-emerald-600" />
                                             </div>
-                                            <span className="text-[10px] font-black text-emerald-800 uppercase tracking-widest">Cantidades por Partida</span>
+                                            <span className="text-[10px] font-black text-emerald-800 dark:text-emerald-300 uppercase tracking-widest">Cantidades por Partida</span>
                                         </div>
                                         <button onClick={() => updateCert(idx, 'is_multiple', false)} className="text-slate-400 hover:text-red-500 transition-colors"><Trash2 size={14} /></button>
                                     </div>
@@ -870,14 +870,14 @@ const MfgCertForm = forwardRef<FormRef, { projectId?: string, numAct?: string, o
                                             return (
                                                 <div key={iId} className="flex items-center justify-between bg-slate-50 dark:bg-slate-900/50 p-2 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden">
                                                     <div className="flex flex-col min-w-0 pr-2">
-                                                        <span className="text-[10px] font-black text-slate-800 truncate">Pt. {stripLeadingZeros(it?.item_num)}</span>
+                                                        <span className="text-[10px] font-black text-slate-800 dark:text-slate-100 truncate">Pt. {stripLeadingZeros(it?.item_num)}</span>
                                                         <span className="text-[8px] font-bold text-slate-400 truncate uppercase">{it?.description}</span>
                                                     </div>
                                                     <div className="flex items-center gap-2 shrink-0">
                                                         <input 
                                                             type="number"
                                                             step="0.01"
-                                                            className="w-20 bg-emerald-50 border border-emerald-100 rounded-xl py-1 px-2 text-center text-[11px] font-black text-emerald-700 focus:ring-2 focus:ring-emerald-500/20 outline-none"
+                                                            className="w-20 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-100 dark:border-emerald-800 rounded-xl py-1 px-2 text-center text-[11px] font-black text-emerald-700 dark:text-emerald-300 focus:ring-2 focus:ring-emerald-500/20 outline-none"
                                                             value={c.multiple_quantities?.[iId] || 0}
                                                             onChange={e => {
                                                                 const nl = [...certs];
