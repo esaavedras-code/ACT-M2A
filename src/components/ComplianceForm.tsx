@@ -223,16 +223,26 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                 ...r,
                 email_sent_14d: r.email_sent_14d || false,
                 subcontract_number: r.subcontract_number || "",
+                is_general: r.is_general || false,
                 files: getRecordFiles(r),
             }))
             .sort((a, b) => {
                 const subA = (a.subcontractor_name || "").toLowerCase();
                 const subB = (b.subcontractor_name || "").toLowerCase();
                 if (subA !== subB) return subA.localeCompare(subB);
-                
-                if (!a.is_sub_doc && b.is_sub_doc) return -1;
-                if (a.is_sub_doc && !b.is_sub_doc) return 1;
-                
+
+                // Agrupar cada encabezado inmediatamente con sus subfilas sin intercalar filas sueltas
+                const getRank = (rec: any) => {
+                    if (!rec.is_sub_doc && !rec.is_subcontractor && !rec.is_general && rec.doc_type !== "Subcontratos") return 0;
+                    if (rec.is_general && !rec.is_subcontractor && !rec.is_sub_doc) return 1;
+                    if (rec.is_general && !rec.is_subcontractor && rec.is_sub_doc) return 2;
+                    if (!rec.is_sub_doc) return 3;
+                    return 4;
+                };
+                const rankA = getRank(a);
+                const rankB = getRank(b);
+                if (rankA !== rankB) return rankA - rankB;
+
                 return (a.doc_type || "").localeCompare(b.doc_type || "");
             }));
             setTimeout(() => checkUpcomingExpiries(data), 2000); // Check shortly after loading
@@ -306,7 +316,14 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
         };
     }, [focusTarget, records]);
 
-    const buildNewRecord = (docType?: string, subName?: string, isSub?: boolean, isSubcontractor?: boolean, subNumber?: string): ComplianceRecord => ({
+    const buildNewRecord = (
+        docType?: string,
+        subName?: string,
+        isSub?: boolean,
+        isSubcontractor?: boolean,
+        subNumber?: string,
+        isGeneral?: boolean
+    ): ComplianceRecord => ({
         project_id: projectId,
         doc_type: docType || COMPLIANCE_DOCS[0],
         date_received: "",
@@ -317,7 +334,7 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
         subcontract_number: subNumber || "",
         is_sub_doc: isSub || false,
         is_subcontractor: isSubcontractor || false,
-        is_general: false,
+        is_general: isGeneral || false,
         custom_doc_name: "",
         email_sent_14d: false,
         file_url: "",
@@ -340,7 +357,10 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
             const record = records[targetIdx];
             let storagePath = "";
             
-            if (record?.is_sub_doc || record?.subcontractor_name) {
+            if (record?.is_general) {
+                // Documentos del contratista principal (encabezado o subfilas)
+                storagePath = `${projectId}/compliance/contratista/${timestamp}_${safeName}`;
+            } else if (record?.is_sub_doc || record?.subcontractor_name) {
                 // Si es un documento de subcontratista, guardarlo en su folder correspondiente
                 const subName = record.subcontractor_name || "Sin_Nombre";
                 const safeSubName = subName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -417,8 +437,32 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
         if (!silent && onDirty) onDirty();
     };
 
+    const addGeneralContractor = () => {
+        const parentIdx = records.length;
+        const parent = buildNewRecord(COMPLIANCE_DOCS[0], "", false, false, "", true);
+        const firstSubDoc = buildNewRecord(COMPLIANCE_DOCS[0], "", true, false, "", true);
+        setRecords([...records, parent, firstSubDoc]);
+        setExpandedRows(prev => ({ ...prev, [parentIdx]: true }));
+        if (onDirty) onDirty();
+    };
+
     const removeRecord = (idx: number) => {
-        const newList = records.filter((_, i) => i !== idx);
+        const target = records[idx];
+        const isGroupParent = Boolean(target && !target.is_sub_doc && (target.is_subcontractor || target.is_general || target.doc_type === "Subcontratos"));
+        let endIdx = idx + 1;
+        if (isGroupParent) {
+            while (endIdx < records.length && records[endIdx].is_sub_doc) {
+                endIdx++;
+            }
+        }
+        const childCount = endIdx - idx - 1;
+        if (childCount > 0) {
+            const label = target.subcontractor_name?.trim() || (target.is_general ? "este contratista" : "este subcontratista");
+            if (!confirm(`¿Eliminar "${label}" junto con sus ${childCount} documento(s) en subfilas?`)) {
+                return;
+            }
+        }
+        const newList = records.filter((_, i) => i < idx || i >= endIdx);
         setRecords(newList);
         if (onDirty) onDirty();
     };
@@ -448,8 +492,12 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
         while (insertPos < newList.length && newList[insertPos].is_sub_doc) {
             insertPos++;
         }
-        // El subregistro se vincula usando el mismo nombre de subcontratista que el padre
-        newList.splice(insertPos, 0, buildNewRecord(COMPLIANCE_DOCS[0], parent.subcontractor_name || "", true, false));
+        // El subregistro se vincula usando el mismo nombre y bandera is_general que el padre
+        newList.splice(
+            insertPos,
+            0,
+            buildNewRecord(COMPLIANCE_DOCS[0], parent.subcontractor_name || "", true, false, "", Boolean(parent.is_general))
+        );
         setRecords(newList);
         setExpandedRows(prev => ({ ...prev, [parentIdx]: true }));
         if (onDirty) onDirty();
@@ -458,6 +506,15 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
     const updateRecord = (idx: number, field: string, value: any) => {
         const newList = [...records];
         (newList[idx] as any)[field] = value;
+
+        // Mantener sincronizado el nombre en las subfilas del mismo encabezado para preservar la agrupación
+        const current = newList[idx];
+        if (field === "subcontractor_name" && !current.is_sub_doc && (current.is_subcontractor || current.is_general || current.doc_type === "Subcontratos")) {
+            for (let i = idx + 1; i < newList.length && newList[i].is_sub_doc; i++) {
+                newList[i] = { ...newList[i], subcontractor_name: value };
+            }
+        }
+
         setRecords(newList);
         if (onDirty) onDirty();
     };
@@ -489,7 +546,7 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                     subcontract_number: r.subcontract_number || null,
                     is_sub_doc: r.is_sub_doc,
                     is_subcontractor: r.is_subcontractor || false,
-                    is_general: false,
+                    is_general: r.is_general || false,
                     custom_doc_name: r.custom_doc_name || null,
                     email_sent_14d: r.email_sent_14d || false,
                     file_url: recordFiles[0]?.url || null,
@@ -668,12 +725,86 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                                 const expired = isExpired(r.date_expiry, dateSubstantialCompletion);
                                 const isLast = idx === records.length - 1;
                                 const isSubcontracts = r.doc_type === "Subcontratos";
+                                const isGeneralParent = Boolean(r.is_general && !r.is_subcontractor);
                                 const isOtros = r.doc_type === "Otros";
                                 const isExpanded = expandedRows[idx];
 
                                 return (
                                     <Fragment key={idx}>
-                                        {r.is_subcontractor ? (
+                                        {isGeneralParent ? (
+                                            /* ── Fila compacta de Contratista Principal con subfilas (sin marcar como subcontratista ni mostrar Añadir Partidas) ── */
+                                            <tr
+                                                ref={(el) => { rowRefs.current[idx] = el; if (isLast) lastRowRef.current = el; }}
+                                                className={`hover:bg-blue-50/40 dark:hover:bg-blue-900/10 transition-colors bg-blue-50/20 dark:bg-blue-900/5 border-l-4 border-l-blue-500 ${highlightedIdx === idx ? 'ring-2 ring-inset ring-red-500 bg-red-100/80 dark:bg-red-900/30' : ''}`}
+                                            >
+                                                {/* Índice */}
+                                                <td className="px-2 py-2 text-center w-16">
+                                                    <span className="text-slate-400 font-mono text-xs">{idx + 1}</span>
+                                                </td>
+
+                                                {/* Indicador de Contratista Principal (no subcontratista) */}
+                                                <td className="px-2 py-2 text-center">
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                                                        Contratista
+                                                    </span>
+                                                </td>
+
+                                                {/* Nombre del Contratista */}
+                                                <td className="px-4 py-2">
+                                                    <input
+                                                        type="text"
+                                                        placeholder="Nombre del contratista"
+                                                        className="input-field text-sm font-bold w-full text-black border-blue-300"
+                                                        style={{ backgroundColor: '#66FF99' }}
+                                                        value={r.subcontractor_name || ""}
+                                                        onChange={(e) => updateRecord(idx, 'subcontractor_name', e.target.value)}
+                                                    />
+                                                </td>
+
+                                                {/* Expandir / Contraer */}
+                                                <td className="px-4 py-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => toggleExpand(idx)}
+                                                        className="flex items-center gap-1.5 text-xs text-blue-600 hover:bg-blue-100 dark:text-blue-400 dark:hover:bg-blue-900/30 px-2 py-1 rounded transition-colors font-semibold"
+                                                        title={isExpanded ? "Contraer documentos" : "Expandir documentos"}
+                                                    >
+                                                        <Plus size={14} className={`transform transition-transform ${isExpanded ? 'rotate-45' : ''}`} />
+                                                        {isExpanded ? "Contraer" : "Ver Documentos"}
+                                                    </button>
+                                                </td>
+
+                                                {/* Botón Añadir Documento (sin Añadir Partidas) */}
+                                                <td className="px-4 py-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => addSubDoc(idx)}
+                                                        className="text-[10px] font-bold text-blue-700 bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/50 px-2 py-1.5 rounded flex items-center gap-1 whitespace-nowrap transition-colors"
+                                                        title="Añadir documento del contratista"
+                                                    >
+                                                        <Plus size={12} /> Añadir Documento
+                                                    </button>
+                                                </td>
+
+                                                {/* Celdas vacías para mantener alineación */}
+                                                <td className="px-4 py-2"></td>
+                                                <td className="px-4 py-2"></td>
+                                                <td className="px-4 py-2"></td>
+                                                <td className="px-4 py-2"></td>
+
+                                                {/* Eliminar */}
+                                                <td className="px-2 py-2 text-center">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeRecord(idx)}
+                                                        className="text-slate-300 hover:text-red-500 transition-colors p-1 rounded-md hover:bg-red-50"
+                                                        title="Eliminar contratista y sus documentos"
+                                                    >
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ) : r.is_subcontractor ? (
                                             /* ── Fila compacta: sólo índice · checkbox · nombre en Contrat/sub · expandir en Tipo · añadir doc en Recibido ── */
                                             <tr
                                                 ref={(el) => { rowRefs.current[idx] = el; if (isLast) lastRowRef.current = el; }}
@@ -962,31 +1093,32 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                                             </tr>
                                         )}
 
-                                        {/* Subregistros (documentos del subcontratista) si está expandido */}
-                                        {(isSubcontracts || r.is_subcontractor) && isExpanded && records.map((sub, sidx) => {
+                                        {/* Subregistros (documentos del contratista o subcontratista) si está expandido */}
+                                        {(isSubcontracts || r.is_subcontractor || isGeneralParent) && isExpanded && records.map((sub, sidx) => {
                                             const isActualChild = sidx > idx && sub.is_sub_doc &&
                                                 !records.slice(idx + 1, sidx).some(m => !m.is_sub_doc);
                                             if (!isActualChild) return null;
 
                                             const subExpired = isExpired(sub.date_expiry, dateSubstantialCompletion);
                                             const subIsOtros = sub.doc_type === "Otros";
+                                            const isGeneralSub = Boolean(isGeneralParent || sub.is_general);
 
                                             return (
                                                 <tr
                                                     key={`sub-${sidx}`}
                                                     ref={(el) => { rowRefs.current[sidx] = el; }}
-                                                    className={`bg-emerald-50/20 dark:bg-emerald-900/5 border-l-4 border-l-emerald-200 animate-in slide-in-from-top-1 duration-200 ${highlightedIdx === sidx ? 'ring-2 ring-inset ring-red-500 bg-red-100/80 dark:bg-red-900/30' : ''}`}
+                                                    className={`${isGeneralSub ? 'bg-blue-50/20 dark:bg-blue-900/5 border-l-4 border-l-blue-300' : 'bg-emerald-50/20 dark:bg-emerald-900/5 border-l-4 border-l-emerald-200'} animate-in slide-in-from-top-1 duration-200 ${highlightedIdx === sidx ? 'ring-2 ring-inset ring-red-500 bg-red-100/80 dark:bg-red-900/30' : ''}`}
                                                 >
                                                     {/* Sangría (2 celdas vacías = índice + checkbox) */}
                                                     <td colSpan={2} className="px-2 py-2 text-center">
-                                                        <span className="text-emerald-400 text-xs pl-4">↳</span>
+                                                        <span className={`${isGeneralSub ? 'text-blue-500' : 'text-emerald-400'} text-xs pl-4`}>↳</span>
                                                     </td>
 
                                                     {/* Tipo de Documento — ocupa el espacio del nombre (1 col) */}
                                                     <td className="px-4 py-2" colSpan={2}>
                                                         <div className="flex flex-col gap-1">
                                                             <select
-                                                                className="input-field text-xs font-semibold w-full bg-white border-emerald-200"
+                                                                className={`input-field text-xs font-semibold w-full bg-white ${isGeneralSub ? 'border-blue-200' : 'border-emerald-200'}`}
                                                                 value={sub.doc_type || ""}
                                                                 onChange={(e) => updateRecord(sidx, 'doc_type', e.target.value)}
                                                             >
@@ -1094,14 +1226,25 @@ const ComplianceForm = forwardRef<FormRef, { projectId?: string, numAct?: string
                             })}
                             <tr>
                                 <td colSpan={10} className="px-4 py-3 border-t border-slate-100 dark:border-slate-800">
-                                    <button
-                                        type="button"
-                                        onClick={() => addRecord()}
-                                        className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
-                                    >
-                                        <Plus size={14} />
-                                        Nuevo Registro
-                                    </button>
+                                    <div className="flex flex-wrap items-center gap-4">
+                                        <button
+                                            type="button"
+                                            onClick={() => addRecord()}
+                                            className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
+                                        >
+                                            <Plus size={14} />
+                                            Nuevo Registro
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={addGeneralContractor}
+                                            className="text-xs font-bold text-blue-600 hover:underline dark:text-blue-400 flex items-center gap-1"
+                                            title="Agregar un contratista principal con subfilas para sus documentos"
+                                        >
+                                            <Plus size={14} />
+                                            Contratista Principal (con subfilas)
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>
