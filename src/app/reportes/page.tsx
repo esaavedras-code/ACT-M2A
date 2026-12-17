@@ -80,6 +80,7 @@ import { generateCertificationsSummaryExcel } from "@/lib/generateCertifications
 
 import ACT45Form from "@/components/ACT45Form";
 import ACT96Form from "@/components/ACT96Form";
+import Act117AAutoModal from "@/components/Act117AAutoModal";
 import { X } from "lucide-react";
 
 
@@ -366,6 +367,7 @@ function ReportesContent() {
     const [showACT45Form, setShowACT45Form] = useState(false);
     const [showACT96Form, setShowACT96Form] = useState(false);
     const [showACT117AModal, setShowACT117AModal] = useState(false);
+    const [showAct117AAutoModal, setShowAct117AAutoModal] = useState(false);
     const [act117aFile, setAct117aFile] = useState<File | null>(null);
     const [act117aCertNum, setAct117aCertNum] = useState<string>("");
     const [act117aCertDate, setAct117aCertDate] = useState<string>("");
@@ -1912,10 +1914,11 @@ function ReportesContent() {
             {/* âââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
                 BOTÃN INDEPENDIENTE â Generar Item Certification Worksheet (ACT-117A)
                 âââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ */}
-            <div className="mt-8 mb-4 max-w-xl mx-auto">
+            <div className="mt-8 mb-4 max-w-6xl mx-auto">
                 <div className="h-px w-full bg-gradient-to-r from-transparent via-emerald-200 dark:via-emerald-800 to-transparent mb-6" />
 
-                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 shadow-md p-5 space-y-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                <div className="w-full max-w-xl mx-auto lg:ml-auto lg:mr-0 rounded-2xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 shadow-md p-5 space-y-4">
                     <div className="flex items-center gap-3">
                         <div className="p-2.5 rounded-xl bg-emerald-600 text-white shadow-sm shrink-0">
                             <FileSpreadsheet size={20} />
@@ -2408,7 +2411,40 @@ function ReportesContent() {
                         )}
                     </button>
                 </div>
+
+                {/* Nuevo Botón Independiente: Generar ACT-117A (Área derecha) */}
+                <div className="w-full max-w-xl mx-auto lg:mr-auto lg:ml-0 rounded-2xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 shadow-md p-5 space-y-4">
+                    <div className="flex items-center gap-3">
+                        <div className="p-2.5 rounded-xl bg-emerald-600 text-white shadow-sm shrink-0">
+                            <FileSpreadsheet size={20} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                            <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider truncate">
+                                Generador Automático ACT-117A
+                            </h3>
+                            <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                Carga un archivo Excel (.xlsx o .xls), introduce el número de certificación y genera los formularios ACT-117A en Excel y PDF
+                            </p>
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => setShowAct117AAutoModal(true)}
+                        className="w-full flex items-center justify-center gap-2 py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-[11px] uppercase tracking-wider transition-all shadow-md shadow-emerald-100 dark:shadow-emerald-900/20 active:scale-95 cursor-pointer"
+                    >
+                        <FileSpreadsheet size={16} />
+                        Generar ACT-117A
+                    </button>
+                </div>
+                </div>
             </div>
+
+            <Act117AAutoModal
+                isOpen={showAct117AAutoModal}
+                onClose={() => setShowAct117AAutoModal(false)}
+                projectId={projectId}
+            />
 
             {status && (
                 <div className={`mt-12 p-6 rounded-3xl flex items-center justify-center gap-4 animate-in fade-in slide-in-from-bottom-4 shadow-xl border ${status.includes('Error') ? 'bg-red-50 text-red-700 border-red-100' :
