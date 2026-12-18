@@ -4,7 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { getLocalStorageItem } from "@/lib/utils";
 import { getUserReminders, createNextRecurrenceIfNeeded, formatRecurrenceLabel, RecurrenceConfig, formatReminderProjectLabel } from "@/lib/taskUtils";
-import { Loader2, Repeat } from "lucide-react";
+import { Loader2, Repeat, Paperclip } from "lucide-react";
+import { ReminderAttachment, fetchAttachmentsByReminderIds } from "@/lib/reminderAttachments";
 
 type Reminder = {
     id: string;
@@ -40,6 +41,7 @@ export default function TaskKanban({ onEdit }: Props) {
     const [loading, setLoading] = useState(true);
     const [draggingId, setDraggingId] = useState<string | null>(null);
     const [draggingOver, setDraggingOver] = useState<Column | null>(null);
+    const [attachmentsByReminder, setAttachmentsByReminder] = useState<Record<string, ReminderAttachment[]>>({});
 
     const fetchReminders = useCallback(async () => {
         setLoading(true);
@@ -62,7 +64,7 @@ export default function TaskKanban({ onEdit }: Props) {
         ]);
         const projects = pRes.data || [];
         if (rData) {
-            setReminders(rData.filter((r: any) => COLUMNS.includes(r.status as any)).map((r: any) => {
+            const mapped = rData.filter((r: any) => COLUMNS.includes(r.status as any)).map((r: any) => {
                 const pIds: string[] = Array.isArray(r.project_ids) && r.project_ids.length > 0
                     ? r.project_ids
                     : (r.project_id ? [r.project_id] : []);
@@ -75,7 +77,10 @@ export default function TaskKanban({ onEdit }: Props) {
                     project_ids: pIds,
                     project_name: mainProjectName,
                 };
-            }));
+            });
+            setReminders(mapped);
+            const attMap = await fetchAttachmentsByReminderIds(mapped.map((r: any) => r.id).filter(Boolean));
+            setAttachmentsByReminder(attMap);
         }
         setLoading(false);
     }, []);
@@ -159,6 +164,25 @@ export default function TaskKanban({ onEdit }: Props) {
                                                         <Repeat size={9} /> {formatRecurrenceLabel(r)}
                                                     </span>
                                                 )}
+                                                {attachmentsByReminder[r.id] && attachmentsByReminder[r.id].length > 0 && (() => {
+                                                    const atts = attachmentsByReminder[r.id];
+                                                    const drawings = atts.filter(a => a.attachment_type === "drawing").length;
+                                                    const emails = atts.filter(a => a.attachment_type === "email").length;
+                                                    const files = atts.filter(a => a.attachment_type === "file").length;
+                                                    const parts = [
+                                                        drawings ? `${drawings} dibujo(s)` : "",
+                                                        emails ? `${emails} email(s)` : "",
+                                                        files ? `${files} archivo(s)` : "",
+                                                    ].filter(Boolean).join(", ");
+                                                    return (
+                                                        <span
+                                                            className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 flex items-center gap-0.5"
+                                                            title={`Adjuntos: ${parts}`}
+                                                        >
+                                                            <Paperclip size={9} /> {atts.length}
+                                                        </span>
+                                                    );
+                                                })()}
                                             </div>
                                             {r.due_date && (
                                                 <span className={`text-[9px] font-semibold ${isOverdue ? "text-red-500" : "text-slate-400"}`}>

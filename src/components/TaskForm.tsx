@@ -27,8 +27,28 @@ import {
     saveCustomReminderOption,
 } from "@/lib/taskUtils";
 import {
-    Save, X, Plus, Trash2, Link2, Paperclip, Upload, Loader2, ChevronDown, Check, Repeat
+    Save, X, Plus, Trash2, Link2, Paperclip, Upload, Loader2, ChevronDown, Check, Repeat,
+    Image as ImageIcon, Mail, PenTool, Eye, Download, FileText
 } from "lucide-react";
+import {
+    AttachmentType,
+    EmailMeta,
+    ReminderAttachment,
+    PendingAttachment,
+    DRAWING_ACCEPT,
+    ALL_FILES_ACCEPT,
+    classifyAttachmentType,
+    formatFileSize,
+    validateAttachmentSize,
+    uploadReminderAttachment,
+    deleteReminderAttachment,
+    fetchReminderAttachments,
+    downloadAttachment,
+    isPreviewableImage,
+} from "@/lib/reminderAttachments";
+import DrawingCanvasModal from "@/components/DrawingCanvasModal";
+import EmailAttachModal from "@/components/EmailAttachModal";
+import AttachmentPreviewModal from "@/components/AttachmentPreviewModal";
 
 const TASK_STATUSES = ["Pendiente", "En Proceso", "Esperando Respuesta", "Completado", "Cancelado"];
 const SUBPROJECT_OPTIONS = ["Diseño", "Construcción", "Facturación", "Utilities", "Permisos", "Semáforos", "Administrativo", "Legal", "Otro"];
@@ -113,9 +133,23 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
     const [newLink, setNewLink] = useState<ReminderLink>({ label: "", url: "" });
     const [comments, setComments] = useState<any[]>([]);
     const [newComment, setNewComment] = useState("");
-    const [attachments, setAttachments] = useState<any[]>([]);
+    const [attachments, setAttachments] = useState<ReminderAttachment[]>([]);
+    const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
     const [uploadingFile, setUploadingFile] = useState(false);
+    const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+    const [isDrawingModalOpen, setIsDrawingModalOpen] = useState(false);
+    const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+    const [previewAttachment, setPreviewAttachment] = useState<ReminderAttachment | null>(null);
     const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
+
+    useEffect(() => {
+        return () => {
+            pendingAttachments.forEach(item => {
+                if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+            });
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const toggleProjectSelect = (pId: string) => {
         setForm(prev => {
@@ -230,15 +264,20 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
 
     // Si viene un reminderId, cargar sus datos
     useEffect(() => {
-        if (!reminderId) { setForm(emptyForm); return; }
+        if (!reminderId) {
+            setForm(emptyForm);
+            setComments([]);
+            setAttachments([]);
+            return;
+        }
         const load = async () => {
             setLoading(true);
-            const [rRes, aRes, lRes, cRes, attRes] = await Promise.all([
+            const [rRes, aRes, lRes, cRes, attList] = await Promise.all([
                 supabase.from("reminders").select("*").eq("id", reminderId).single(),
                 supabase.from("reminder_assignees").select("*").eq("reminder_id", reminderId),
                 supabase.from("reminder_links").select("*").eq("reminder_id", reminderId),
                 supabase.from("reminder_comments").select("*").eq("reminder_id", reminderId).order("created_at"),
-                supabase.from("reminder_attachments").select("*").eq("reminder_id", reminderId).order("created_at"),
+                fetchReminderAttachments(reminderId),
             ]);
             if (rRes.data) {
                 const r = rRes.data;
@@ -287,7 +326,7 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                     links: (lRes.data || []).map((l: any) => ({ label: l.label, url: l.url })),
                 });
                 setComments(cRes.data || []);
-                setAttachments(attRes.data || []);
+                setAttachments(attList || []);
             }
             setLoading(false);
         };
@@ -624,6 +663,27 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                     if (linkErr) console.error("Error al guardar enlaces:", linkErr);
                 }
 
+                // Subir archivos/dibujos/emails adjuntados antes de crear el pendiente
+                if (pendingAttachments.length > 0) {
+                    const uploadErrors: string[] = [];
+                    for (const pending of pendingAttachments) {
+                        try {
+                            await uploadReminderAttachment(rid, pending.file, userName, {
+                                attachmentType: pending.attachmentType,
+                                emailMeta: pending.emailMeta || null,
+                            });
+                            if (pending.previewUrl) URL.revokeObjectURL(pending.previewUrl);
+                        } catch (attErr: any) {
+                            console.error("Error subiendo adjunto:", attErr);
+                            uploadErrors.push(`${pending.file.name}: ${attErr?.message || "Error"}`);
+                        }
+                    }
+                    setPendingAttachments([]);
+                    if (uploadErrors.length > 0) {
+                        alert(`El pendiente se guardó, pero algunos adjuntos no pudieron subirse:\n${uploadErrors.join("\n")}`);
+                    }
+                }
+
                 // Notificar por correo electrónico de inmediato a los responsables asignados
                 if (finalAssignees.length > 0) {
                     const recipients: string[] = [];
@@ -712,33 +772,118 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
         setNewComment("");
     };
 
-    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file || !reminderId) return;
+    const processAddedFiles = async (
+        files: File[],
+        forcedType?: AttachmentType,
+        emailMeta?: EmailMeta | null
+    ) => {
+        if (!files || files.length === 0) return;
+
+        const validFiles: File[] = [];
+        for (const f of files) {
+            const sizeErr = validateAttachmentSize(f);
+            if (sizeErr) {
+                alert(sizeErr);
+            } else {
+                validFiles.push(f);
+            }
+        }
+        if (validFiles.length === 0) return;
+
+        if (!reminderId) {
+            // Pendiente nuevo: guardar en cola local hasta que se guarde el pendiente
+            const queued: PendingAttachment[] = validFiles.map(file => {
+                const attachmentType = forcedType || classifyAttachmentType(file.name, file.type);
+                const previewUrl = isPreviewableImage(file.name, file.type)
+                    ? URL.createObjectURL(file)
+                    : undefined;
+                return {
+                    tempId: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                    file,
+                    attachmentType,
+                    emailMeta: emailMeta || null,
+                    previewUrl,
+                };
+            });
+            setPendingAttachments(prev => [...prev, ...queued]);
+            return;
+        }
+
+        // Pendiente existente: subir de inmediato a Supabase
         setUploadingFile(true);
         try {
-            const registrationStr = getLocalStorageItem("pact_registration");
-            let userName = "Usuario";
-            try { userName = JSON.parse(registrationStr || "{}").name || "Usuario"; } catch {}
-            const timestamp = Date.now();
-            const safeName = file.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_");
-            const storagePath = `${reminderId}/${timestamp}_${safeName}`;
-            const { error: upErr } = await supabase.storage.from("reminders-documents").upload(storagePath, file);
-            if (upErr) throw upErr;
-            const { data: urlData } = supabase.storage.from("reminders-documents").getPublicUrl(storagePath);
-            const { data: att } = await supabase.from("reminder_attachments").insert({
-                reminder_id: reminderId,
-                file_name: file.name,
-                file_url: urlData.publicUrl,
-                storage_path: storagePath,
-                uploaded_by: userName,
-            }).select().single();
-            if (att) setAttachments(prev => [...prev, att]);
+            const { userName } = await getCurrentUserIdentity();
+            const uploaded: ReminderAttachment[] = [];
+            for (const file of validFiles) {
+                const attachmentType = forcedType || classifyAttachmentType(file.name, file.type);
+                const att = await uploadReminderAttachment(reminderId, file, userName, {
+                    attachmentType,
+                    emailMeta: emailMeta || null,
+                });
+                uploaded.push(att);
+            }
+            if (uploaded.length > 0) {
+                setAttachments(prev => [...prev, ...uploaded]);
+            }
         } catch (err: any) {
-            alert("Error al subir archivo: " + err.message);
+            alert("Error al subir adjunto: " + (err?.message || "Error desconocido"));
         } finally {
             setUploadingFile(false);
-            e.target.value = "";
+        }
+    };
+
+    const handleFileUpload = async (
+        e: React.ChangeEvent<HTMLInputElement>,
+        forcedType?: AttachmentType
+    ) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = "";
+        await processAddedFiles(files, forcedType);
+    };
+
+    const handleDropFiles = async (e: React.DragEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDraggingFiles(false);
+        const files = Array.from(e.dataTransfer?.files || []);
+        await processAddedFiles(files);
+    };
+
+    const handlePasteIntoAttachments = async (e: React.ClipboardEvent<HTMLDivElement>) => {
+        const items = Array.from(e.clipboardData?.items || []);
+        const imageFiles: File[] = [];
+        for (const item of items) {
+            if (item.kind === "file") {
+                const file = item.getAsFile();
+                if (file) {
+                    const renamed = file.name === "image.png" || !file.name
+                        ? new File([file], `captura_${Date.now()}.png`, { type: file.type || "image/png" })
+                        : file;
+                    imageFiles.push(renamed);
+                }
+            }
+        }
+        if (imageFiles.length > 0) {
+            e.preventDefault();
+            await processAddedFiles(imageFiles);
+        }
+    };
+
+    const handleRemovePendingAttachment = (tempId: string) => {
+        setPendingAttachments(prev => {
+            const target = prev.find(p => p.tempId === tempId);
+            if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+            return prev.filter(p => p.tempId !== tempId);
+        });
+    };
+
+    const handleDeleteSavedAttachment = async (att: ReminderAttachment) => {
+        if (!confirm(`¿Seguro que desea eliminar "${att.file_name}"?`)) return;
+        try {
+            await deleteReminderAttachment(att);
+            setAttachments(prev => prev.filter(x => x.id !== att.id));
+        } catch (err: any) {
+            alert("No se pudo eliminar el adjunto: " + (err?.message || "Error desconocido"));
         }
     };
 
@@ -1673,27 +1818,249 @@ export default function TaskForm({ reminderId, onSaved, onCancel }: Props) {
                 ))}
             </div>
 
-            {/* Archivos Adjuntos (solo si hay reminderId) */}
-            {reminderId && (
-                <div>
-                    <label className="block text-xs font-bold uppercase tracking-widest text-slate-500 mb-1">
-                        <Paperclip size={12} className="inline mr-1" />
-                        Archivos Adjuntos
+            {/* Adjuntos: Dibujos, Emails y Archivos (disponible al crear y editar) */}
+            <div
+                onDragOver={e => { e.preventDefault(); setIsDraggingFiles(true); }}
+                onDragLeave={e => { e.preventDefault(); setIsDraggingFiles(false); }}
+                onDrop={handleDropFiles}
+                onPaste={handlePasteIntoAttachments}
+                className={`rounded-2xl border-2 p-4 transition-colors ${
+                    isDraggingFiles
+                        ? "border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 border-dashed"
+                        : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50"
+                }`}
+            >
+                <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                    <label className="text-xs font-bold uppercase tracking-widest text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                        <Paperclip size={13} />
+                        Adjuntos (Dibujos, Emails y Archivos)
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer w-full border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-4 hover:border-blue-400 hover:bg-blue-50/30 transition-colors text-sm text-slate-500">
-                        {uploadingFile ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
-                        {uploadingFile ? "Subiendo archivo..." : "Clic aquí para adjuntar (PDF, Word, Excel, imágenes...)"}
-                        <input type="file" className="hidden" onChange={handleFileUpload} accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.zip" />
-                    </label>
-                    {attachments.map(att => (
-                        <div key={att.id} className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 rounded-xl px-3 py-2 mt-2 border border-slate-200 dark:border-slate-700">
-                            <Paperclip size={14} className="text-slate-400 shrink-0" />
-                            <a href={att.file_url} target="_blank" rel="noreferrer" className="text-sm text-blue-600 hover:underline truncate flex-1">{att.file_name}</a>
-                            <span className="text-[10px] text-slate-400">{new Date(att.created_at).toLocaleDateString()}</span>
-                        </div>
-                    ))}
+                    <span className="text-[11px] text-slate-400">
+                        {(attachments.length + pendingAttachments.length)} adjunto{(attachments.length + pendingAttachments.length) !== 1 ? "s" : ""}
+                    </span>
                 </div>
-            )}
+
+                {/* Botones rápidos por tipo */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+                    <label className="cursor-pointer flex flex-col items-center justify-center gap-1 px-3 py-2.5 rounded-xl border-2 border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 transition-colors text-xs font-bold text-center">
+                        <ImageIcon size={16} />
+                        <span>Subir Dibujo</span>
+                        <input
+                            type="file"
+                            multiple
+                            className="hidden"
+                            accept={DRAWING_ACCEPT}
+                            onChange={e => handleFileUpload(e, "drawing")}
+                        />
+                    </label>
+
+                    <button
+                        type="button"
+                        onClick={() => setIsDrawingModalOpen(true)}
+                        className="flex flex-col items-center justify-center gap-1 px-3 py-2.5 rounded-xl border-2 border-teal-200 dark:border-teal-800/70 bg-teal-50/70 dark:bg-teal-950/20 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-950/50 transition-colors text-xs font-bold text-center"
+                    >
+                        <PenTool size={16} />
+                        <span>Hacer Dibujo</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setIsEmailModalOpen(true)}
+                        className="flex flex-col items-center justify-center gap-1 px-3 py-2.5 rounded-xl border-2 border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/20 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/50 transition-colors text-xs font-bold text-center"
+                    >
+                        <Mail size={16} />
+                        <span>Adjuntar Email</span>
+                    </button>
+
+                    <label className="cursor-pointer flex flex-col items-center justify-center gap-1 px-3 py-2.5 rounded-xl border-2 border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/20 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/50 transition-colors text-xs font-bold text-center">
+                        <Upload size={16} />
+                        <span>Subir Archivo</span>
+                        <input
+                            type="file"
+                            multiple
+                            className="hidden"
+                            accept={ALL_FILES_ACCEPT}
+                            onChange={e => handleFileUpload(e)}
+                        />
+                    </label>
+                </div>
+
+                {/* Zona informativa de arrastrar y soltar */}
+                <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 px-3 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    {uploadingFile ? (
+                        <>
+                            <Loader2 size={14} className="animate-spin text-blue-500" />
+                            <span>Subiendo adjunto...</span>
+                        </>
+                    ) : (
+                        <span>
+                            {isDraggingFiles
+                                ? "Suelta los archivos aquí para adjuntarlos..."
+                                : "Arrastra dibujos, planos, correos (.eml/.msg) o archivos aquí, o pega una captura con Ctrl+V (máx. 25 MB c/u)."}
+                        </span>
+                    )}
+                </div>
+
+                {!reminderId && pendingAttachments.length > 0 && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-2 font-semibold">
+                        Estos adjuntos se subirán automáticamente cuando guardes el pendiente.
+                    </p>
+                )}
+
+                {/* Cola de adjuntos pendientes (antes de guardar un pendiente nuevo) */}
+                {pendingAttachments.length > 0 && (
+                    <div className="space-y-2 mt-3">
+                        {pendingAttachments.map(item => {
+                            const badgeClass = item.attachmentType === "drawing"
+                                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                                : item.attachmentType === "email"
+                                    ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+                                    : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
+                            const badgeText = item.attachmentType === "drawing" ? "Dibujo" : item.attachmentType === "email" ? "Email" : "Archivo";
+                            return (
+                                <div key={item.tempId} className="flex items-center gap-2.5 bg-white dark:bg-slate-900 rounded-xl px-3 py-2 border border-amber-200 dark:border-amber-800/60">
+                                    {item.previewUrl ? (
+                                        <img src={item.previewUrl} alt={item.file.name} className="w-10 h-10 object-cover rounded-lg border border-slate-200 dark:border-slate-700 shrink-0" />
+                                    ) : item.attachmentType === "email" ? (
+                                        <div className="w-10 h-10 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 flex items-center justify-center text-indigo-500 shrink-0">
+                                            <Mail size={18} />
+                                        </div>
+                                    ) : (
+                                        <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0">
+                                            <FileText size={18} />
+                                        </div>
+                                    )}
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">{item.file.name}</span>
+                                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${badgeClass}`}>{badgeText}</span>
+                                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">Por subir</span>
+                                        </div>
+                                        <p className="text-[10px] text-slate-400">
+                                            {formatFileSize(item.file.size)}
+                                            {item.emailMeta?.subject ? ` • Asunto: ${item.emailMeta.subject}` : ""}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleRemovePendingAttachment(item.tempId)}
+                                        className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                                        title="Quitar"
+                                    >
+                                        <Trash2 size={14} />
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+
+                {/* Adjuntos ya guardados */}
+                {attachments.length > 0 && (
+                    <div className="space-y-2 mt-3">
+                        {attachments.map(att => {
+                            const isImg = isPreviewableImage(att.file_name, att.mime_type);
+                            const badgeClass = att.attachment_type === "drawing"
+                                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                                : att.attachment_type === "email"
+                                    ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+                                    : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
+                            const badgeText = att.attachment_type === "drawing" ? "Dibujo" : att.attachment_type === "email" ? "Email" : "Archivo";
+                            return (
+                                <div key={att.id} className="flex items-center gap-2.5 bg-white dark:bg-slate-900 rounded-xl px-3 py-2 border border-slate-200 dark:border-slate-700">
+                                    {isImg ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setPreviewAttachment(att)}
+                                            className="w-10 h-10 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0 hover:opacity-80 transition-opacity"
+                                            title="Ver dibujo"
+                                        >
+                                            <img src={att.file_url} alt={att.file_name} className="w-full h-full object-cover" />
+                                        </button>
+                                    ) : att.attachment_type === "email" ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setPreviewAttachment(att)}
+                                            className="w-10 h-10 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 flex items-center justify-center text-indigo-500 shrink-0 hover:bg-indigo-100 transition-colors"
+                                            title="Ver email"
+                                        >
+                                            <Mail size={18} />
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => setPreviewAttachment(att)}
+                                            className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 shrink-0 hover:bg-slate-200 transition-colors"
+                                            title="Ver archivo"
+                                        >
+                                            <FileText size={18} />
+                                        </button>
+                                    )}
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <button
+                                                type="button"
+                                                onClick={() => setPreviewAttachment(att)}
+                                                className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline truncate text-left"
+                                            >
+                                                {att.file_name}
+                                            </button>
+                                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${badgeClass}`}>{badgeText}</span>
+                                        </div>
+                                        <p className="text-[10px] text-slate-400 truncate">
+                                            {new Date(att.created_at).toLocaleDateString()}
+                                            {att.file_size ? ` • ${formatFileSize(att.file_size)}` : ""}
+                                            {att.email_meta?.from ? ` • De: ${att.email_meta.from}` : ""}
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => setPreviewAttachment(att)}
+                                            className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-colors"
+                                            title="Vista previa"
+                                        >
+                                            <Eye size={14} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => downloadAttachment(att.file_url, att.file_name)}
+                                            className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 rounded-lg transition-colors"
+                                            title="Descargar"
+                                        >
+                                            <Download size={14} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteSavedAttachment(att)}
+                                            className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                                            title="Eliminar adjunto"
+                                        >
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </div>
+
+            {/* Modales de dibujo, email y vista previa */}
+            <DrawingCanvasModal
+                isOpen={isDrawingModalOpen}
+                onClose={() => setIsDrawingModalOpen(false)}
+                onAttach={file => processAddedFiles([file], "drawing")}
+            />
+            <EmailAttachModal
+                isOpen={isEmailModalOpen}
+                onClose={() => setIsEmailModalOpen(false)}
+                onAttachEmailFile={(file, meta) => processAddedFiles([file], "email", meta)}
+            />
+            <AttachmentPreviewModal
+                attachment={previewAttachment}
+                onClose={() => setPreviewAttachment(null)}
+            />
 
             {/* Comentarios y Seguimiento (solo si hay reminderId) */}
             {reminderId && (

@@ -467,9 +467,10 @@ export async function createNextRecurrenceIfNeeded(reminderId: string): Promise<
             return { created: false };
         }
 
-        const [assigneesRes, linksRes] = await Promise.all([
+        const [assigneesRes, linksRes, attachmentsRes] = await Promise.all([
             supabase.from("reminder_assignees").select("*").eq("reminder_id", reminderId),
             supabase.from("reminder_links").select("*").eq("reminder_id", reminderId),
+            supabase.from("reminder_attachments").select("*").eq("reminder_id", reminderId),
         ]);
 
         const copyOps: PromiseLike<any>[] = [];
@@ -491,6 +492,23 @@ export async function createNextRecurrenceIfNeeded(reminderId: string): Promise<
                         reminder_id: createdRem.id,
                         label: l.label,
                         url: l.url,
+                    }))
+                )
+            );
+        }
+        if (attachmentsRes.data && attachmentsRes.data.length > 0) {
+            copyOps.push(
+                supabase.from("reminder_attachments").insert(
+                    attachmentsRes.data.map((att: any) => ({
+                        reminder_id: createdRem.id,
+                        file_name: att.file_name,
+                        file_url: att.file_url,
+                        storage_path: att.storage_path,
+                        attachment_type: att.attachment_type || "file",
+                        mime_type: att.mime_type || null,
+                        file_size: att.file_size || null,
+                        uploaded_by: att.uploaded_by || null,
+                        email_meta: att.email_meta || null,
                     }))
                 )
             );

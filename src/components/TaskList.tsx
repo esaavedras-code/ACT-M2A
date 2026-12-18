@@ -15,7 +15,9 @@ import {
     mergeUniqueLabels,
     getCustomReminderOptions,
 } from "@/lib/taskUtils";
-import { Search, ChevronDown, ChevronUp, AlertTriangle, Clock, CheckCircle, RefreshCw, Loader2, Pencil, Trash2, Tag, CalendarDays, User, Repeat } from "lucide-react";
+import { Search, ChevronDown, ChevronUp, AlertTriangle, Clock, CheckCircle, RefreshCw, Loader2, Pencil, Trash2, Tag, CalendarDays, User, Repeat, Paperclip, Image as ImageIcon, Mail, FileText } from "lucide-react";
+import { ReminderAttachment, fetchAttachmentsByReminderIds } from "@/lib/reminderAttachments";
+import AttachmentPreviewModal from "@/components/AttachmentPreviewModal";
 
 type Reminder = {
     id: string;
@@ -66,6 +68,8 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
     const [loading, setLoading] = useState(true);
     const [projects, setProjects] = useState<{ id: string; name: string; num_act: string }[]>([]);
     const [customProjects, setCustomProjects] = useState<string[]>([]);
+    const [attachmentsByReminder, setAttachmentsByReminder] = useState<Record<string, ReminderAttachment[]>>({});
+    const [previewAttachment, setPreviewAttachment] = useState<ReminderAttachment | null>(null);
 
     // Filtros
     const [search, setSearch] = useState("");
@@ -136,6 +140,9 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                     };
                 });
                 setReminders(withProjects);
+                const ids = withProjects.map((r: any) => r.id).filter(Boolean);
+                const attMap = await fetchAttachmentsByReminderIds(ids);
+                setAttachmentsByReminder(attMap);
             }
             setCustomProjects(mergeUniqueLabels(customOpts.customProjects, detectedCustomProjects).sort((a, b) => a.localeCompare(b)));
         } catch (err) {
@@ -356,6 +363,46 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                                             </div>
                                         )}
 
+                                        {/* Adjuntos (Dibujos, Emails y Archivos) */}
+                                        {attachmentsByReminder[r.id] && attachmentsByReminder[r.id].length > 0 && (
+                                            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                                {attachmentsByReminder[r.id].slice(0, 4).map(att => {
+                                                    const chipClass = att.attachment_type === "drawing"
+                                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:text-emerald-300 dark:border-emerald-800"
+                                                        : att.attachment_type === "email"
+                                                            ? "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/30 dark:text-indigo-300 dark:border-indigo-800"
+                                                            : "bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700";
+                                                    const Icon = att.attachment_type === "drawing"
+                                                        ? ImageIcon
+                                                        : att.attachment_type === "email"
+                                                            ? Mail
+                                                            : FileText;
+                                                    return (
+                                                        <button
+                                                            key={att.id}
+                                                            type="button"
+                                                            onClick={() => setPreviewAttachment(att)}
+                                                            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-lg border transition-colors max-w-[200px] ${chipClass}`}
+                                                            title={`Ver adjunto: ${att.file_name}`}
+                                                        >
+                                                            <Icon size={11} className="shrink-0" />
+                                                            <span className="truncate">{att.file_name}</span>
+                                                        </button>
+                                                    );
+                                                })}
+                                                {attachmentsByReminder[r.id].length > 4 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onEdit(r.id)}
+                                                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-blue-600 hover:border-blue-300 transition-colors"
+                                                    >
+                                                        <Paperclip size={10} />
+                                                        +{attachmentsByReminder[r.id].length - 4} más
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+
                                         {/* Cambio rápido de estado */}
                                         <div className="mt-2">
                                             <select
@@ -377,6 +424,11 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                     })}
                 </div>
             )}
+
+            <AttachmentPreviewModal
+                attachment={previewAttachment}
+                onClose={() => setPreviewAttachment(null)}
+            />
         </div>
     );
 }
