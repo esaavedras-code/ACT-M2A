@@ -110,10 +110,10 @@ describe('Generador automático ACT-117A desde Excel', () => {
         expect(res.summary.totalAmount).toBe(6118.13);
         expect(res.summary.validations.every(v => v.passed)).toBe(true);
 
-        // Verificar Excel con ExcelJS
+        // Verificar Excel con ExcelJS (hoja ACT-117A + hoja final Resumen ACT-117A)
         const outWb = new ExcelJS.Workbook();
         await outWb.xlsx.load(await res.excelBlob.arrayBuffer());
-        expect(outWb.worksheets.length).toBe(1);
+        expect(outWb.worksheets.length).toBe(2);
         const ws = outWb.worksheets[0];
         expect(ws.getCell('K6').value).toBe(longName);
         expect(ws.getCell('K6').alignment?.wrapText).toBe(true);
@@ -125,6 +125,16 @@ describe('Generador automático ACT-117A desde Excel', () => {
         expect(ws.getCell('BD13').value).toBe(125.5);
         expect(ws.getCell('AO7').value).toBe(48.75);
         expect((ws.getCell('BJ13').value as any).result).toBe(6118.13);
+
+        // Verificar hoja resumen al final del libro
+        const summaryWs = outWb.worksheets[1];
+        expect(summaryWs.name).toBe('Resumen ACT-117A');
+        expect((summaryWs.getCell('E10').value as any).formula).toBe(`'${ws.name}'!BD28`);
+        expect((summaryWs.getCell('E10').value as any).result).toBe(125.5);
+        expect((summaryWs.getCell('F10').value as any).formula).toBe(`'${ws.name}'!BJ28`);
+        expect((summaryWs.getCell('F10').value as any).result).toBe(6118.13);
+        expect((summaryWs.getCell('F11').value as any).formula).toBe('SUM(F10:F10)');
+        expect((summaryWs.getCell('F11').value as any).result).toBe(6118.13);
 
         // Verificar PDF válido
         expect(res.pdfBlob).toBeDefined();
@@ -155,6 +165,20 @@ describe('Generador automático ACT-117A desde Excel', () => {
         const item51 = res.processedItems.find(i => i.displayItemNumber === '51');
         expect(item51?.totalQuantity).toBe(0.028571);
         expect(item51?.totalAmount).toBe(roundConventional(0.028571 * 50000, 2));
+
+        // Verificar hoja resumen al final con la suma de los 3 ítems procesados
+        const outWb = new ExcelJS.Workbook();
+        await outWb.xlsx.load(await res.excelBlob.arrayBuffer());
+        expect(outWb.worksheets.length).toBe(4); // 3 hojas ACT-117A + 1 Resumen ACT-117A
+        const summaryWs = outWb.worksheets[3];
+        expect(summaryWs.name).toBe('Resumen ACT-117A');
+        const expectedSum = roundConventional(
+            15 * 94 + 4 * 150 + roundConventional(0.028571 * 50000, 2),
+            2
+        );
+        expect((summaryWs.getCell('F13').value as any).formula).toBe('SUM(F10:F12)');
+        expect((summaryWs.getCell('F13').value as any).result).toBe(expectedSum);
+        expect((summaryWs.getCell('G13').value as any).result).toBe(3);
     });
 
     it('genera múltiples hojas consecutivas sin duplicar importes cuando un Item Number excede 15 registros', async () => {
@@ -192,7 +216,7 @@ describe('Generador automático ACT-117A desde Excel', () => {
 
         const outWb = new ExcelJS.Workbook();
         await outWb.xlsx.load(await res.excelBlob.arrayBuffer());
-        expect(outWb.worksheets.length).toBe(3);
+        expect(outWb.worksheets.length).toBe(4); // 3 hojas ACT-117A + 1 Resumen ACT-117A
         expect(outWb.worksheets[0].getCell('AV39').value).toBe(1);
         expect(outWb.worksheets[0].getCell('AZ39').value).toBe(3);
         expect(outWb.worksheets[0].getCell('BD30').value).toBe('Sub-Total');
@@ -206,6 +230,14 @@ describe('Generador automático ACT-117A desde Excel', () => {
         // Verificar que la fórmula de la última hoja no tenga referencia circular consigo misma
         const lastFormula = (outWb.worksheets[2].getCell('BJ28').value as any).formula as string;
         expect(lastFormula).not.toContain(outWb.worksheets[2].name);
+
+        // Verificar que el worksheet resumen al final referencia la hoja del Gran Total (3 de 3)
+        const summaryWs = outWb.worksheets[3];
+        expect(summaryWs.name).toBe('Resumen ACT-117A');
+        expect((summaryWs.getCell('F10').value as any).formula).toBe(`'${outWb.worksheets[2].name}'!BJ28`);
+        expect((summaryWs.getCell('F11').value as any).formula).toBe('SUM(F10:F10)');
+        expect((summaryWs.getCell('F11').value as any).result).toBe(expectedTotalAmt);
+        expect((summaryWs.getCell('G11').value as any).result).toBe(3);
 
         const pdfDoc = await PDFDocument.load(await res.pdfBlob!.arrayBuffer());
         expect(pdfDoc.getPageCount()).toBe(3);

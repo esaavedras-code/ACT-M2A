@@ -1411,6 +1411,305 @@ function ensureBordersAndPrintSetup(ws: ExcelJS.Worksheet) {
     };
 }
 
+function quoteSheetNameForFormula(name: string): string {
+    return `'${String(name).replace(/'/g, "''")}'`;
+}
+
+interface SummarySheetRowRef {
+    item: Act117AItemGroup;
+    firstSheetName: string;
+    lastSheetName: string;
+}
+
+function buildAct117ASummaryWorksheet(
+    workbook: ExcelJS.Workbook,
+    params: {
+        projectName: string;
+        projectNumber: string;
+        contractor: string;
+        certNumber: string;
+        certDate: string;
+        workPerformedPeriod: string;
+        totalSheets: number;
+        sumTotalAmount: number;
+        itemRefs: SummarySheetRowRef[];
+    }
+): ExcelJS.Worksheet {
+    const ws = workbook.addWorksheet('Resumen ACT-117A');
+
+    // Configurar anchos de columnas (8 columnas: A..H)
+    ws.columns = [
+        { width: 12 }, // A: Item No.
+        { width: 44 }, // B: Item Description
+        { width: 10 }, // C: Unit
+        { width: 15 }, // D: Unit Price
+        { width: 16 }, // E: Total Quantity
+        { width: 18 }, // F: Total Amount
+        { width: 13 }, // G: Hojas ACT-117A
+        { width: 26 }, // H: Hoja de Referencia
+    ];
+
+    const black = { argb: 'FF000000' };
+    const white = { argb: 'FFFFFFFF' };
+    const borderThin = { style: 'thin' as const, color: black };
+    const borderMedium = { style: 'medium' as const, color: black };
+    const fullThinBorder = { top: borderThin, bottom: borderThin, left: borderThin, right: borderThin };
+
+    // Encabezado institucional
+    ws.mergeCells('A1:H1');
+    ws.getCell('A1').value = 'Government of Puerto Rico — Department of Transportation and Public Works';
+    ws.getCell('A1').font = { name: 'Arial', size: 9, bold: false, color: black };
+    ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(1).height = 16;
+
+    ws.mergeCells('A2:H2');
+    ws.getCell('A2').value = 'HIGHWAY AND TRANSPORTATION AUTHORITY';
+    ws.getCell('A2').font = { name: 'Arial', size: 9, bold: false, color: black };
+    ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(2).height = 16;
+
+    ws.mergeCells('A3:H3');
+    ws.getCell('A3').value = 'RESUMEN DE TOTALES — ACT-117A (ITEM CERTIFICATION WORKSHEET)';
+    ws.getCell('A3').font = { name: 'Arial', size: 11, bold: true, color: black };
+    ws.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(3).height = 22;
+
+    ws.getRow(4).height = 8;
+
+    // Bloque de información del proyecto y certificación (filas 5 a 7)
+    const setMetaRow = (
+        rowNum: number,
+        leftLabel: string,
+        leftVal: string,
+        rightLabel: string,
+        rightVal: string | number,
+        minHeight = 20
+    ) => {
+        ws.mergeCells(`B${rowNum}:E${rowNum}`);
+        ws.mergeCells(`G${rowNum}:H${rowNum}`);
+
+        const lblLeft = ws.getCell(`A${rowNum}`);
+        lblLeft.value = leftLabel;
+        lblLeft.font = { name: 'Arial', size: 9, bold: true, color: black };
+        lblLeft.alignment = { horizontal: 'left', vertical: 'middle' };
+
+        const valLeft = ws.getCell(`B${rowNum}`);
+        valLeft.value = leftVal;
+        valLeft.font = { name: 'Arial', size: 9, bold: false, color: black };
+        valLeft.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+        const lblRight = ws.getCell(`F${rowNum}`);
+        lblRight.value = rightLabel;
+        lblRight.font = { name: 'Arial', size: 9, bold: true, color: black };
+        lblRight.alignment = { horizontal: 'right', vertical: 'middle' };
+
+        const valRight = ws.getCell(`G${rowNum}`);
+        valRight.value = rightVal;
+        valRight.font = { name: 'Arial', size: 9, bold: true, color: black };
+        valRight.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+        for (let c = 1; c <= 8; c++) {
+            ws.getCell(rowNum, c).border = fullThinBorder;
+            if (c === 1 || c === 6) {
+                ws.getCell(rowNum, c).fill = {
+                    type: 'pattern',
+                    pattern: 'solid',
+                    fgColor: { argb: 'FFF1F5F9' },
+                };
+            }
+        }
+
+        ws.getRow(rowNum).height = calculateRowHeightForTexts(
+            [{ text: leftVal, maxChars: 65 }],
+            minHeight,
+            14,
+            6
+        );
+    };
+
+    setMetaRow(5, 'Project Name:', params.projectName, 'Cert. Num.:', params.certNumber, 22);
+    setMetaRow(6, 'Project No.:', params.projectNumber, 'Cert. Date:', params.certDate, 20);
+    setMetaRow(7, 'Contractor:', params.contractor, 'Hojas ACT-117A:', params.totalSheets, 20);
+
+    ws.getRow(8).height = 10;
+
+    // Encabezados de la tabla (fila 9)
+    const headerRowNum = 9;
+    const headers = [
+        'Item No.',
+        'Item Description',
+        'Unit',
+        'Unit Price',
+        'Total Quantity',
+        'Total Amount',
+        'Hojas',
+        'Hoja ACT-117A (Total)',
+    ];
+    headers.forEach((title, idx) => {
+        const cell = ws.getCell(headerRowNum, idx + 1);
+        cell.value = title;
+        cell.font = { name: 'Arial', size: 9, bold: true, color: white };
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+        cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FF1E293B' },
+        };
+        cell.border = {
+            top: borderMedium,
+            bottom: borderMedium,
+            left: borderThin,
+            right: borderThin,
+        };
+    });
+    ws.getRow(headerRowNum).height = 24;
+
+    // Filas por cada Item / grupo de hojas ACT-117A
+    const dataStartRow = headerRowNum + 1; // 10
+    params.itemRefs.forEach((ref, idx) => {
+        const rowNum = dataStartRow + idx;
+        const { item, lastSheetName } = ref;
+        const quotedSheet = quoteSheetNameForFormula(lastSheetName);
+
+        const maxDecInItem = item.records.reduce(
+            (m, r) => Math.max(m, countSignificantDecimals(r.quantityApproved)),
+            0
+        );
+        const totalDec = Math.max(maxDecInItem, countSignificantDecimals(item.totalQuantity));
+        const totalQtyNumFmt = totalDec <= 0 ? '#,##0' : `#,##0.${'0'.repeat(Math.min(8, totalDec))}`;
+
+        const cItem = ws.getCell(rowNum, 1);
+        cItem.value = item.displayItemNumber;
+        cItem.numFmt = '@';
+        cItem.alignment = { horizontal: 'center', vertical: 'middle' };
+        cItem.font = { name: 'Arial', size: 9, bold: true, color: black };
+
+        const cDesc = ws.getCell(rowNum, 2);
+        cDesc.value = item.itemName;
+        cDesc.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+        cDesc.font = { name: 'Arial', size: 9, bold: false, color: black };
+
+        const cUnit = ws.getCell(rowNum, 3);
+        cUnit.value = item.itemUnit;
+        cUnit.numFmt = '@';
+        cUnit.alignment = { horizontal: 'center', vertical: 'middle' };
+        cUnit.font = { name: 'Arial', size: 9, bold: false, color: black };
+
+        const cPrice = ws.getCell(rowNum, 4);
+        cPrice.value = { formula: `${quotedSheet}!AO7`, result: item.unitPrice };
+        cPrice.numFmt = '"$"#,##0.00';
+        cPrice.alignment = { horizontal: 'right', vertical: 'middle' };
+        cPrice.font = { name: 'Arial', size: 9, bold: false, color: black };
+
+        const cQty = ws.getCell(rowNum, 5);
+        cQty.value = { formula: `${quotedSheet}!BD28`, result: item.totalQuantity };
+        cQty.numFmt = totalQtyNumFmt;
+        cQty.alignment = { horizontal: 'right', vertical: 'middle' };
+        cQty.font = { name: 'Arial', size: 9, bold: false, color: black };
+
+        const cAmt = ws.getCell(rowNum, 6);
+        cAmt.value = { formula: `${quotedSheet}!BJ28`, result: item.totalAmount };
+        cAmt.numFmt = '"$"#,##0.00';
+        cAmt.alignment = { horizontal: 'right', vertical: 'middle' };
+        cAmt.font = { name: 'Arial', size: 9, bold: true, color: black };
+
+        const cSheets = ws.getCell(rowNum, 7);
+        cSheets.value = item.sheetsCount;
+        cSheets.numFmt = '0';
+        cSheets.alignment = { horizontal: 'center', vertical: 'middle' };
+        cSheets.font = { name: 'Arial', size: 9, bold: false, color: black };
+
+        const cRef = ws.getCell(rowNum, 8);
+        cRef.value = item.sheetsCount > 1
+            ? `${ref.firstSheetName} .. ${lastSheetName}`
+            : lastSheetName;
+        cRef.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+        cRef.font = { name: 'Arial', size: 8.5, bold: false, color: { argb: 'FF334155' } };
+
+        const isStriped = idx % 2 === 1;
+        for (let c = 1; c <= 8; c++) {
+            ws.getCell(rowNum, c).border = fullThinBorder;
+            if (isStriped) {
+                ws.getCell(rowNum, c).fill = {
+                    type: 'pattern',
+                    pattern: 'solid',
+                    fgColor: { argb: 'FFF8FAFC' },
+                };
+            }
+        }
+
+        ws.getRow(rowNum).height = calculateRowHeightForTexts(
+            [
+                { text: item.itemName, maxChars: 42 },
+                { text: String(cRef.value || ''), maxChars: 24 },
+            ],
+            20,
+            14,
+            6
+        );
+    });
+
+    const dataEndRow = dataStartRow + params.itemRefs.length - 1;
+    const totalRowNum = dataEndRow + 1;
+
+    // Fila de Gran Total
+    ws.mergeCells(`A${totalRowNum}:E${totalRowNum}`);
+    const totalLabelCell = ws.getCell(`A${totalRowNum}`);
+    totalLabelCell.value = 'GRAN TOTAL (SUMA DE TOTALES DE TODAS LAS HOJAS ACT-117A)';
+    totalLabelCell.font = { name: 'Arial', size: 10, bold: true, color: black };
+    totalLabelCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const totalAmtCell = ws.getCell(totalRowNum, 6);
+    totalAmtCell.value = {
+        formula: `SUM(F${dataStartRow}:F${dataEndRow})`,
+        result: params.sumTotalAmount,
+    };
+    totalAmtCell.numFmt = '"$"#,##0.00';
+    totalAmtCell.font = { name: 'Arial', size: 10, bold: true, color: black };
+    totalAmtCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const totalSheetsCell = ws.getCell(totalRowNum, 7);
+    totalSheetsCell.value = {
+        formula: `SUM(G${dataStartRow}:G${dataEndRow})`,
+        result: params.totalSheets,
+    };
+    totalSheetsCell.numFmt = '0';
+    totalSheetsCell.font = { name: 'Arial', size: 10, bold: true, color: black };
+    totalSheetsCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    const totalItemsNoteCell = ws.getCell(totalRowNum, 8);
+    totalItemsNoteCell.value = `${params.itemRefs.length} partida(s)`;
+    totalItemsNoteCell.font = { name: 'Arial', size: 9, bold: true, color: black };
+    totalItemsNoteCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    for (let c = 1; c <= 8; c++) {
+        const cell = ws.getCell(totalRowNum, c);
+        cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFD1FAE5' },
+        };
+        cell.border = {
+            top: borderMedium,
+            bottom: borderMedium,
+            left: c === 1 ? borderMedium : borderThin,
+            right: c === 8 ? borderMedium : borderThin,
+        };
+    }
+    ws.getRow(totalRowNum).height = 24;
+
+    ws.pageSetup = {
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        horizontalCentered: true,
+        margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+    };
+
+    return ws;
+}
+
 // ─── Paginación por Item Number ──────────────────────────────────────────────
 
 export function paginateRecordsForItem(records: Act117ARecord[]): Act117ARecord[][] {
@@ -1564,6 +1863,29 @@ export function validateGeneratedWorkbookAndData(
     checks.push({ id: 'no-clipped-text', label: 'Wrap Text y alturas de fila ajustadas (sin texto cortado)', passed: !textCutRisk });
     checks.push({ id: 'print-area-ok', label: 'Todas las hojas dentro del área de impresión', passed: !printAreaExceeded });
 
+    // 12. Verificar hoja final 'Resumen ACT-117A' y suma exacta de totales
+    const lastWs = workbook.worksheets[workbook.worksheets.length - 1];
+    const expectedGrandTotal = roundConventional(
+        processedItems.reduce((s, it) => s + it.totalAmount, 0),
+        2
+    );
+    const totalRowIndex = 10 + processedItems.length;
+    const summaryValObj = lastWs?.getCell(totalRowIndex, 6).value as any;
+    const summaryGrandTotal =
+        summaryValObj && typeof summaryValObj === 'object'
+            ? Number(summaryValObj.result)
+            : Number(summaryValObj);
+    const summaryOk =
+        !!lastWs &&
+        lastWs.name === 'Resumen ACT-117A' &&
+        Math.abs(summaryGrandTotal - expectedGrandTotal) <= 0.005;
+
+    checks.push({
+        id: 'summary-sheet-ok',
+        label: 'Hoja final Resumen ACT-117A con suma exacta de todos los totales',
+        passed: summaryOk,
+    });
+
     return checks;
 }
 
@@ -1714,6 +2036,7 @@ export async function generateAct117AAuto(options: {
 
     let firstSheetUsed = false;
     let totalSheets = 0;
+    const summaryItemRefs: SummarySheetRowRef[] = [];
 
     for (const item of processedItems) {
         const pages = paginateRecordsForItem(item.records);
@@ -1762,7 +2085,31 @@ export async function generateAct117AAuto(options: {
             ensureBordersAndPrintSetup(ws);
             totalSheets++;
         }
+
+        summaryItemRefs.push({
+            item,
+            firstSheetName: sheetNames[0],
+            lastSheetName: sheetNames[sheetNames.length - 1],
+        });
     }
+
+    const sumTotalAmount = roundConventional(
+        processedItems.reduce((s, it) => s + it.totalAmount, 0),
+        2
+    );
+
+    // 4b. Agregar worksheet aparte al final del archivo con el resumen de totales de todas las hojas ACT-117A
+    buildAct117ASummaryWorksheet(workbook, {
+        projectName: finalProjectName,
+        projectNumber: finalProjectNumber,
+        contractor: finalContractor,
+        certNumber: cleanCertNum,
+        certDate: parsed.certDate,
+        workPerformedPeriod: parsed.workPerformedPeriod,
+        totalSheets,
+        sumTotalAmount,
+        itemRefs: summaryItemRefs,
+    });
 
     // 5. Ejecutar validaciones automáticas obligatorias antes de permitir descarga
     const validations = validateGeneratedWorkbookAndData(
@@ -1802,10 +2149,6 @@ export async function generateAct117AAuto(options: {
     }
 
     const safeCertLabel = cleanCertNum.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const sumTotalAmount = roundConventional(
-        processedItems.reduce((s, it) => s + it.totalAmount, 0),
-        2
-    );
 
     const summary: Act117ASummary = {
         certNumber: cleanCertNum,
