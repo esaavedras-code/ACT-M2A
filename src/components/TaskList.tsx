@@ -12,6 +12,7 @@ import {
     getCustomProjectName,
     makeCustomProjectId,
     formatReminderProjectLabel,
+    splitTitleAndProjects,
     mergeUniqueLabels,
     getCustomReminderOptions,
 } from "@/lib/taskUtils";
@@ -311,15 +312,31 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                     {filtered.map(r => {
                         const isOverdue = r.due_date && new Date(r.due_date) < todayStart && ["Pendiente", "En Proceso", "Esperando Respuesta"].includes(r.status);
                         const isToday = r.due_date && new Date(r.due_date) >= todayStart && new Date(r.due_date) <= todayEnd;
+                        const { displayTitle, projectLabels } = splitTitleAndProjects(
+                            r.title,
+                            r.project_names && r.project_names.length > 0
+                                ? r.project_names
+                                : (r.project_name ? [r.project_name] : [])
+                        );
                         return (
                             <div key={r.id} className={`rounded-xl border-2 p-4 transition-all hover:shadow-md ${isOverdue ? "border-red-300 bg-red-50 dark:bg-red-950/20 dark:border-red-800" : isToday ? "border-amber-300 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-700" : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"}`}>
                                 <div className="flex items-start gap-3">
                                     {/* Indicador de urgencia */}
-                                    <div className={`mt-0.5 w-2.5 h-2.5 rounded-full shrink-0 ${r.urgency === 1 ? "bg-red-500" : r.urgency === 2 ? "bg-amber-400" : "bg-sky-400"}`} />
+                                    <div className={`mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 ${r.urgency === 1 ? "bg-red-500" : r.urgency === 2 ? "bg-amber-400" : "bg-sky-400"}`} />
 
                                     <div className="flex-1 min-w-0">
                                         <div className="flex items-start justify-between gap-2 flex-wrap">
-                                            <h4 className="font-bold text-slate-900 dark:text-slate-100 text-sm leading-snug">{r.title}</h4>
+                                            <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                                <h4 className="font-bold text-slate-900 dark:text-slate-100 text-sm leading-snug">{displayTitle}</h4>
+                                                {projectLabels.map(label => (
+                                                    <span
+                                                        key={label}
+                                                        className="inline-flex items-center px-2.5 py-0.5 rounded-lg text-sm md:text-base font-black tracking-wide bg-blue-100 text-blue-800 border border-blue-200 dark:bg-blue-900/50 dark:text-blue-200 dark:border-blue-700/80 whitespace-nowrap shrink-0"
+                                                    >
+                                                        {label}
+                                                    </span>
+                                                ))}
+                                            </div>
                                             <div className="flex items-center gap-1.5 shrink-0">
                                                 <button onClick={() => onEdit(r.id)} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-colors" title="Editar">
                                                     <Pencil size={14} />
@@ -336,7 +353,7 @@ export default function TaskList({ initialFilter = "all", onEdit }: Props) {
                                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_COLORS[r.status] || STATUS_COLORS["Pendiente"]}`}>{r.status}</span>
                                             <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full">{r.type}</span>
                                             <span className="text-[10px] font-semibold text-slate-400">{URGENCY_BADGE[r.urgency]}</span>
-                                            {r.project_name && <span className="text-[10px] text-slate-400 flex items-center gap-0.5"><CalendarDays size={10} /> {r.project_name}</span>}
+                                            {projectLabels.length === 0 && r.project_name && <span className="text-[10px] text-slate-400 flex items-center gap-0.5"><CalendarDays size={10} /> {r.project_name}</span>}
                                             {r.due_date && (
                                                 <span className={`text-[10px] font-semibold flex items-center gap-0.5 ${isOverdue ? "text-red-600" : isToday ? "text-amber-600" : "text-slate-400"}`}>
                                                     <Clock size={10} />

@@ -1,6 +1,6 @@
 {
   "name": "pact-administradores",
-  "version": "3.26.1218",
+  "version": "3.26.1222",
   "private": true,
   "main": "electron/main.js",
   "scripts": {

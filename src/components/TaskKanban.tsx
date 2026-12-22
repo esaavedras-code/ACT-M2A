@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { getLocalStorageItem } from "@/lib/utils";
-import { getUserReminders, createNextRecurrenceIfNeeded, formatRecurrenceLabel, RecurrenceConfig, formatReminderProjectLabel } from "@/lib/taskUtils";
+import { getUserReminders, createNextRecurrenceIfNeeded, formatRecurrenceLabel, RecurrenceConfig, formatReminderProjectLabel, splitTitleAndProjects } from "@/lib/taskUtils";
 import { Loader2, Repeat, Paperclip } from "lucide-react";
 import { ReminderAttachment, fetchAttachmentsByReminderIds } from "@/lib/reminderAttachments";
 
@@ -16,6 +16,7 @@ type Reminder = {
     due_date?: string;
     project_id?: string;
     project_name?: string;
+    project_names?: string[];
     recurrence_type?: string;
     recurrence_interval?: number;
     recurrence_unit?: string;
@@ -76,6 +77,7 @@ export default function TaskKanban({ onEdit }: Props) {
                     ...r,
                     project_ids: pIds,
                     project_name: mainProjectName,
+                    project_names: pNames,
                 };
             });
             setReminders(mapped);
@@ -138,6 +140,12 @@ export default function TaskKanban({ onEdit }: Props) {
                             )}
                             {items.map(r => {
                                 const isOverdue = r.due_date && new Date(r.due_date) < new Date() && r.status !== "Completado";
+                                const { displayTitle, projectLabels } = splitTitleAndProjects(
+                                    r.title,
+                                    r.project_names && r.project_names.length > 0
+                                        ? r.project_names
+                                        : (r.project_name ? [r.project_name] : [])
+                                );
                                 return (
                                     <div
                                         key={r.id}
@@ -150,9 +158,19 @@ export default function TaskKanban({ onEdit }: Props) {
                                         {/* Barra de urgencia */}
                                         <div className={`w-full h-1 rounded-full mb-2 ${r.urgency === 1 ? "bg-red-500" : r.urgency === 2 ? "bg-amber-400" : "bg-sky-400"}`} />
                                         
-                                        <p className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-snug line-clamp-2">{r.title}</p>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <p className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-snug line-clamp-2">{displayTitle}</p>
+                                            {projectLabels.map(label => (
+                                                <span
+                                                    key={label}
+                                                    className="inline-flex items-center px-1.5 py-0.5 rounded-md text-xs font-black tracking-wide bg-blue-100 text-blue-800 border border-blue-200 dark:bg-blue-900/50 dark:text-blue-200 dark:border-blue-700/80 whitespace-nowrap shrink-0"
+                                                >
+                                                    {label}
+                                                </span>
+                                            ))}
+                                        </div>
 
-                                        {r.project_name && (
+                                        {projectLabels.length === 0 && r.project_name && (
                                             <p className="text-[10px] text-slate-400 mt-1">{r.project_name}</p>
                                         )}
 

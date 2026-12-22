@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { getLocalStorageItem } from "@/lib/utils";
-import { getUserReminders } from "@/lib/taskUtils";
+import { getUserReminders, formatReminderProjectLabel, splitTitleAndProjects } from "@/lib/taskUtils";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 
 type Reminder = {
@@ -13,6 +13,9 @@ type Reminder = {
     status: string;
     type: string;
     due_date: string;
+    project_id?: string;
+    project_name?: string;
+    project_names?: string[];
 };
 
 const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
@@ -47,16 +50,35 @@ export default function TaskCalendar({ onEdit }: Props) {
         }
 
         if (userEmail) {
-            const allReminders = await getUserReminders(userEmail, userName);
+            const [allReminders, pRes] = await Promise.all([
+                getUserReminders(userEmail, userName),
+                supabase.from("projects").select("id, num_act"),
+            ]);
+            const projects = pRes.data || [];
             const start = new Date(year, month, 1);
             const end = new Date(year, month + 1, 0, 23, 59, 59);
 
-            const filtered = allReminders.filter((r: any) => {
-                if (r.status === "Cancelado") return false;
-                if (!r.due_date) return false;
-                const d = new Date(r.due_date);
-                return d >= start && d <= end;
-            });
+            const filtered = allReminders
+                .filter((r: any) => {
+                    if (r.status === "Cancelado") return false;
+                    if (!r.due_date) return false;
+                    const d = new Date(r.due_date);
+                    return d >= start && d <= end;
+                })
+                .map((r: any) => {
+                    const pIds: string[] = Array.isArray(r.project_ids) && r.project_ids.length > 0
+                        ? r.project_ids
+                        : (r.project_id ? [r.project_id] : []);
+                    const pNames = pIds.map(id => formatReminderProjectLabel(id, projects, false)).filter(Boolean);
+                    const mainProjectName = pNames.length > 0
+                        ? pNames.join(", ")
+                        : (formatReminderProjectLabel(r.project_id || "", projects, false) || "General");
+                    return {
+                        ...r,
+                        project_name: mainProjectName,
+                        project_names: pNames,
+                    };
+                });
             setReminders(filtered);
         } else {
             setReminders([]);
@@ -166,18 +188,39 @@ export default function TaskCalendar({ onEdit }: Props) {
                 <div>
                     <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">{selectedDay} de {MONTHS[month]}</h4>
                     <div className="space-y-2">
-                        {selectedDayReminders.map(r => (
-                            <button key={r.id} onClick={() => onEdit(r.id)} className="w-full text-left flex items-start gap-3 p-3 rounded-xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 hover:border-blue-400 transition-colors">
-                                <span className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${getDotColor(r)}`} />
-                                <div>
-                                    <p className="text-sm font-bold text-slate-800 dark:text-slate-200">{r.title}</p>
-                                    <div className="flex gap-2 mt-0.5">
-                                        <span className="text-[10px] text-slate-400">{r.type}</span>
-                                        <span className="text-[10px] font-semibold text-slate-500">{r.status}</span>
+                        {selectedDayReminders.map(r => {
+                            const { displayTitle, projectLabels } = splitTitleAndProjects(
+                                r.title,
+                                r.project_names && r.project_names.length > 0
+                                    ? r.project_names
+                                    : (r.project_name ? [r.project_name] : [])
+                            );
+                            return (
+                                <button key={r.id} onClick={() => onEdit(r.id)} className="w-full text-left flex items-start gap-3 p-3 rounded-xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 hover:border-blue-400 transition-colors">
+                                    <span className={`mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 ${getDotColor(r)}`} />
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">{displayTitle}</p>
+                                            {projectLabels.map(label => (
+                                                <span
+                                                    key={label}
+                                                    className="inline-flex items-center px-2 py-0.5 rounded-lg text-sm font-black tracking-wide bg-blue-100 text-blue-800 border border-blue-200 dark:bg-blue-900/50 dark:text-blue-200 dark:border-blue-700/80 whitespace-nowrap shrink-0"
+                                                >
+                                                    {label}
+                                                </span>
+                                            ))}
+                                        </div>
+                                        <div className="flex gap-2 mt-0.5">
+                                            <span className="text-[10px] text-slate-400">{r.type}</span>
+                                            <span className="text-[10px] font-semibold text-slate-500">{r.status}</span>
+                                            {projectLabels.length === 0 && r.project_name && (
+                                                <span className="text-[10px] text-slate-400">{r.project_name}</span>
+                                            )}
+                                        </div>
                                     </div>
-                                </div>
-                            </button>
-                        ))}
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
             )}

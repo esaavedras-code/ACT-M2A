@@ -643,6 +643,47 @@ export function formatReminderProjectLabel(
     return found.num_act || found.name || "";
 }
 
+function escapeRegExp(str: string): string {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Separa los números/nombres de proyecto asignados (excluyendo "General") del título
+ * para mostrarlos destacados junto al título sin duplicarlos si ya venían al final.
+ */
+export function splitTitleAndProjects(
+    title: string,
+    rawProjectLabels: string[] | undefined | null
+): { displayTitle: string; projectLabels: string[] } {
+    const cleanTitle = (title || "").trim();
+    const projectLabels = mergeUniqueLabels([], rawProjectLabels || [])
+        .filter(label => label.toLowerCase() !== "general");
+
+    if (projectLabels.length === 0) {
+        return { displayTitle: cleanTitle, projectLabels: [] };
+    }
+
+    let displayTitle = cleanTitle;
+    let changed = true;
+    while (changed && displayTitle.length > 0) {
+        changed = false;
+        for (const label of projectLabels) {
+            const escaped = escapeRegExp(label);
+            // Quita el proyecto solo si aparece al final del título (opcionalmente entre paréntesis/corchetes o tras separador)
+            const suffixRegex = new RegExp(`(?:[\\s\\-–—:|/]+)(?:\\(\\s*${escaped}\\s*\\)|\\[\\s*${escaped}\\s*\\]|${escaped})\\s*$`, "i");
+            if (suffixRegex.test(displayTitle)) {
+                const candidate = displayTitle.replace(suffixRegex, "").trim();
+                if (candidate.length > 0) {
+                    displayTitle = candidate;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    return { displayTitle, projectLabels };
+}
+
 export function mergeUniqueLabels(existing: string[], extra: string[]): string[] {
     const seen = new Set<string>();
     const result: string[] = [];

@@ -12,6 +12,7 @@ import {
     makeCustomProjectId,
     getCustomProjectName,
     formatReminderProjectLabel,
+    splitTitleAndProjects,
     mergeUniqueLabels,
     mergeReminderTypes,
 } from "./taskUtils";
@@ -219,5 +220,49 @@ describe("taskUtils custom projects and types helpers", () => {
         expect(mergedTypes).toContain("Cotización");
         expect(mergedTypes.filter(t => t.toLowerCase() === "email").length).toBe(1);
         expect(mergedTypes[mergedTypes.length - 1]).toBe("Otro");
+    });
+
+    it("splits project labels from title without duplicating trailing project codes", () => {
+        expect(
+            splitTitleAndProjects("Seguimiento a Inspectores con entrevistas AC-230061", ["AC-230061"])
+        ).toEqual({
+            displayTitle: "Seguimiento a Inspectores con entrevistas",
+            projectLabels: ["AC-230061"],
+        });
+
+        expect(
+            splitTitleAndProjects("Dar seguimiento - (AC-017745)", ["AC-017745"])
+        ).toEqual({
+            displayTitle: "Dar seguimiento",
+            projectLabels: ["AC-017745"],
+        });
+
+        expect(
+            splitTitleAndProjects("Revisar AC-230061 con inspector", ["AC-230061"])
+        ).toEqual({
+            displayTitle: "Revisar AC-230061 con inspector",
+            projectLabels: ["AC-230061"],
+        });
+
+        expect(
+            splitTitleAndProjects("Llamar al contratista", ["AC-230061", "AC-017745"])
+        ).toEqual({
+            displayTitle: "Llamar al contratista",
+            projectLabels: ["AC-230061", "AC-017745"],
+        });
+
+        expect(
+            splitTitleAndProjects("Responder Cumplimiento Laboral AC-230061", ["General"])
+        ).toEqual({
+            displayTitle: "Responder Cumplimiento Laboral AC-230061",
+            projectLabels: [],
+        });
+
+        expect(
+            splitTitleAndProjects("AC-230061", ["AC-230061"])
+        ).toEqual({
+            displayTitle: "AC-230061",
+            projectLabels: ["AC-230061"],
+        });
     });
 });
