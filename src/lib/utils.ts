@@ -5,47 +5,73 @@
 export function roundedAmt(value: number | string | null | undefined, digits: number = 2): number {
     if (value === null || value === undefined) return 0;
 
-    let valStr = String(value).trim();
-    let val = parseFloat(valStr);
+    const valStr = String(value).trim();
+    const val = parseFloat(valStr);
 
-    if (isNaN(val)) return 0;
+    if (isNaN(val) || !isFinite(val) || val === 0) return 0;
 
     const sign = val < 0 ? -1 : 1;
-    const absValStr = String(Math.abs(val));
-    const dotIndex = absValStr.indexOf('.');
+    const rawAbsVal = Math.abs(val);
+    // Limpia ruido de punto flotante IEEE-754 (ej: 1919410.3599999999 -> 1919410.36, 19726.274999999998 -> 19726.275)
+    const absVal = rawAbsVal < 1e13 ? Number(rawAbsVal.toPrecision(15)) : rawAbsVal;
+    let absValStr = String(absVal);
 
-    if (dotIndex === -1) return val; // No hay punto decimal
-
-    const dgtsAfterDot = absValStr.length - dotIndex - 1;
-    if (dgtsAfterDot <= digits) return val; // No necesita redondearse
-
-    const lastDigitsCount = dgtsAfterDot - digits;
-    const absVal = Math.abs(val);
-    const factor = Math.pow(10, digits);
-
-    if (lastDigitsCount === 1) {
-        const firstFigDropped = parseInt(absValStr.charAt(absValStr.length - 1));
-        const lastFigKept = parseInt(absValStr.charAt(absValStr.length - 2));
-
-        if (firstFigDropped < 5) {
-            return (Math.floor(absVal * factor) / factor) * sign;
-        } else if (firstFigDropped === 5) {
-            if (lastFigKept % 2 === 0) {
-                return (Math.floor(absVal * factor) / factor) * sign;
-            } else {
-                return ((Math.floor(absVal * factor) + 1) / factor) * sign;
-            }
+    // Expandir notación científica si aplica (ej: 1e-7 -> 0.0000001)
+    if (absValStr.includes('e') || absValStr.includes('E')) {
+        const [coeff, expPart] = absValStr.toLowerCase().split('e');
+        const exp = parseInt(expPart, 10);
+        const [cInt, cFrac = ''] = coeff.split('.');
+        const rawDigits = cInt + cFrac;
+        const newDotPos = cInt.length + exp;
+        if (newDotPos <= 0) {
+            absValStr = '0.' + '0'.repeat(-newDotPos) + rawDigits;
+        } else if (newDotPos >= rawDigits.length) {
+            absValStr = rawDigits + '0'.repeat(newDotPos - rawDigits.length);
         } else {
-            return ((Math.floor(absVal * factor) + 1) / factor) * sign;
-        }
-    } else { // lastDigitsCount > 1
-        const firstFigDropped = parseInt(absValStr.charAt(dotIndex + digits + 1));
-        if (firstFigDropped < 5) {
-            return (Math.floor(absVal * factor) / factor) * sign;
-        } else {
-            return ((Math.floor(absVal * factor) + 1) / factor) * sign;
+            absValStr = rawDigits.slice(0, newDotPos) + '.' + rawDigits.slice(newDotPos);
         }
     }
+
+    const dotIndex = absValStr.indexOf('.');
+    if (dotIndex === -1) {
+        const res = absVal * sign;
+        return Object.is(res, -0) ? 0 : res;
+    }
+
+    const intPart = absValStr.slice(0, dotIndex);
+    const fracPart = absValStr.slice(dotIndex + 1);
+    const safeDigits = Math.max(0, Math.floor(digits));
+
+    if (fracPart.length <= safeDigits) {
+        const res = absVal * sign;
+        return Object.is(res, -0) ? 0 : res;
+    }
+
+    const keptFrac = fracPart.slice(0, safeDigits);
+    const dropped = fracPart.slice(safeDigits);
+    const firstFigDropped = parseInt(dropped.charAt(0), 10);
+    const hasTrailingNonZero = /[1-9]/.test(dropped.slice(1));
+
+    const keptStr = intPart + keptFrac;
+    const lastFigKept = parseInt(keptStr.charAt(keptStr.length - 1), 10);
+
+    let shouldRoundUp = false;
+    if (firstFigDropped > 5) {
+        shouldRoundUp = true;
+    } else if (firstFigDropped === 5) {
+        if (hasTrailingNonZero) {
+            shouldRoundUp = true;
+        } else {
+            // Banker's Rounding: exactamente en la mitad, redondea al dígito par más cercano
+            shouldRoundUp = lastFigKept % 2 !== 0;
+        }
+    }
+
+    const factor = Math.pow(10, safeDigits);
+    const keptInt = parseInt(keptStr, 10);
+    const resultInt = shouldRoundUp ? keptInt + 1 : keptInt;
+    const result = (resultInt / factor) * sign;
+    return Object.is(result, -0) ? 0 : result;
 }
 
 /**

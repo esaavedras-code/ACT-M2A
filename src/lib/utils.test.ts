@@ -27,6 +27,22 @@ describe('roundedAmt (Bankers Rounding)', () => {
         expect(roundedAmt("10.123", 2)).toBe(10.12);
         expect(roundedAmt("invalid_string")).toBe(0);
     });
+
+    it('avoids IEEE-754 floating-point drift when summing or multiplying amounts', () => {
+        expect(roundedAmt(769410.36 + 1150000, 2)).toBe(1919410.36);
+        expect(roundedAmt(2968271.78 + 393876.65, 2)).toBe(3362148.43);
+        expect(roundedAmt(3362148.44 + 2300000, 2)).toBe(5662148.44);
+        expect(roundedAmt(5840412.09 + 108743.06, 2)).toBe(5949155.15);
+        expect(roundedAmt(7644644.18 + 10248.01, 2)).toBe(7654892.19);
+        expect(roundedAmt(11223866.28 + 10479.6, 2)).toBe(11234345.88);
+        expect(roundedAmt(1174.3 * 9, 2)).toBe(10568.70);
+        expect(roundedAmt(59.58 * 120, 2)).toBe(7149.60);
+        expect(roundedAmt(0.210949 * 25000, 2)).toBe(5273.72);
+        expect(roundedAmt(0.789051 * 25000, 2)).toBe(19726.28);
+        expect(roundedAmt(6531.400000000001, 2)).toBe(6531.40);
+        expect(roundedAmt(-0.0001, 2)).toBe(0);
+        expect(roundedAmt(1e-7, 2)).toBe(0);
+    });
 });
 
 describe('computeMosBalancesByItem', () => {

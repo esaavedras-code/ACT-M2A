@@ -458,7 +458,7 @@ export async function fetchProjectSummary(projectId: string): Promise<{ project:
     const { data: chos } = await supabase.from("chos").select("proposed_change, doc_status, time_extension_days, items").eq("project_id", projectId);
     const { data: certs } = await supabase
         .from("payment_certifications")
-        .select("cert_num, cert_date, items, skip_retention, show_retention_return, retention_return_amount, extra_retention, price_adjustment, insurance_fines, other_penalties, refund, excluded, liquidated_damages")
+        .select("cert_num, cert_date, wp_up_to, items, skip_retention, show_retention_return, retention_return_amount, extra_retention, price_adjustment, insurance_fines, other_penalties, refund, excluded, liquidated_damages, is_paid")
         .eq("project_id", projectId)
         .order("cert_num", { ascending: true });
 
